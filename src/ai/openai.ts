@@ -4,6 +4,20 @@ import { withRetry, sanitizeReply } from "./shared";
 
 const MODEL = process.env.OPENAI_MODEL ?? "gpt-4.1-mini";
 
+type OpenAIResponse = {
+  output_text?: string;
+  status?: string;
+  incomplete_details?: { reason?: string } | null;
+  error?: { message?: string; code?: string } | null;
+  output?: Array<{
+    type?: string;
+    content?: Array<{
+      type?: string;
+      text?: string;
+    }>;
+  }>;
+};
+
 export async function generateReply(
   systemPrompt: string,
   history: Message[],
@@ -43,17 +57,41 @@ export async function generateReply(
     const body = await response.text();
 
     if (!response.ok) {
-      throw new Error(`OpenAI API ${response.status}: ${body.slice(0, 500)}`);
+      throw new Error(
+        `OpenAI API ${response.status}: ${body.slice(0, 500)}`,
+      );
     }
 
-    const data = JSON.parse(body) as {
-      output_text?: string;
-    };
+    let data: OpenAIResponse;
 
-    const text = sanitizeReply(data.output_text ?? "");
+    try {
+      data = JSON.parse(body) as OpenAIResponse;
+    } catch {
+      throw new Error("OpenAI returned invalid JSON");
+    }
+
+    const extractedText =
+      data.output_text ??
+      data.output
+        ?.flatMap((item) => item.content ?? [])
+        .filter((part) => part.type === "output_text" || part.type === "text")
+        .map((part) => part.text ?? "")
+        .join("\n") ??
+      "";
+
+    const text = sanitizeReply(extractedText);
 
     if (!text) {
-      throw new Error("OpenAI returned an empty response");
+      const outputTypes = data.output
+        ?.map((item) => item.type ?? "unknown")
+        .join(", ") || "none";
+
+      throw new Error(
+        `OpenAI returned no text. Status: ${data.status ?? "unknown"}. ` +
+        `Output types: ${outputTypes}. ` +
+        `Incomplete reason: ${data.incomplete_details?.reason ?? "none"}. ` +
+        `API error: ${data.error?.code ?? "none"}.`,
+      );
     }
 
     return text;
