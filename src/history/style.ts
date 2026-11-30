@@ -105,7 +105,7 @@ function scorePair(
 }
 
 function median(values: number[]): number {
-  if (!values.length) return 0;
+  if (values.length === 0) return 0;
 
   const sorted = [...values].sort((a, b) => a - b);
   const middle = Math.floor(sorted.length / 2);
@@ -113,9 +113,11 @@ function median(values: number[]): number {
   const left = sorted[middle - 1] ?? 0;
   const right = sorted[middle] ?? 0;
 
-  return sorted.length % 2 === 0
-    ? (left + right) / 2
-    : right;
+  if (sorted.length % 2 === 0) {
+    return (left + right) / 2;
+  }
+
+  return right;
 }
 
 /**
