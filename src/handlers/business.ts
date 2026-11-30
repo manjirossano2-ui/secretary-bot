@@ -159,9 +159,13 @@ export function composeSystemPrompt(
     .join("\n\n");
 }
 
-function buildStyleContext(incomingMessage: string): string {
+async function buildStyleContext(
+  incomingMessage: string,
+): Promise<string> {
   const profile = getStyleProfile();
-  const examples = getStyleExamples(incomingMessage, 5);
+  const examples = await getStyleExamples(incomingMessage, 5);
+
+  console.log(`Style context prepared. Examples: ${examples.length}`);
 
   const sections: string[] = [];
 
@@ -304,11 +308,21 @@ export function registerBusinessHandlers(bot: Bot): void {
 
       const history = getHistory(key);
 
-      const styleContext = buildStyleContext(combinedText);
+      // Start typing before semantic search and embedding generation.
+      if (NATURAL_TYPING) {
+        const gap = decideGapMs(key);
 
-      console.log(
-        `Style context prepared. Examples: ${getStyleExamples(combinedText, 5).length}`,
-      );
+        if (gap > 0) {
+          await sleep(gap);
+        }
+      }
+
+      typing = NATURAL_TYPING
+        ? startTyping(ctx, chatId, bizConnId)
+        : null;
+
+      // Semantic style search is asynchronous.
+      const styleContext = await buildStyleContext(combinedText);
 
       const systemPrompt = [
         composeSystemPrompt(chatId, latest.username),
@@ -335,18 +349,6 @@ export function registerBusinessHandlers(bot: Bot): void {
       ]
         .filter(Boolean)
         .join("\n\n");
-
-      if (NATURAL_TYPING) {
-        const gap = decideGapMs(key);
-
-        if (gap > 0) {
-          await sleep(gap);
-        }
-      }
-
-      typing = NATURAL_TYPING
-        ? startTyping(ctx, chatId, bizConnId)
-        : null;
 
       const genStartedAt = Date.now();
 
