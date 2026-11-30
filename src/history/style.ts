@@ -37,7 +37,9 @@ function tokenize(text: string): string[] {
 function getDocumentFrequency(
   pairs: StylePair[],
 ): Map<string, number> {
-  if (cachedDocumentFrequency) return cachedDocumentFrequency;
+  if (cachedDocumentFrequency !== null) {
+    return cachedDocumentFrequency;
+  }
 
   const frequency = new Map<string, number>();
 
@@ -53,7 +55,11 @@ function getDocumentFrequency(
   return frequency;
 }
 
-function getIdf(word: string, total: number, df: Map<string, number>) {
+function getIdf(
+  word: string,
+  total: number,
+  df: Map<string, number>,
+): number {
   const count = df.get(word) ?? 0;
   return Math.log(1 + (total + 1) / (count + 1));
 }
@@ -88,11 +94,13 @@ function scorePair(
 
   const coverage = matchedWeight / totalWeight;
 
-  const intersection = [...querySet].filter((word) => pairSet.has(word)).length;
+  const intersection = [...querySet].filter(
+    (word) => pairSet.has(word),
+  ).length;
+
   const union = new Set([...querySet, ...pairSet]).size;
   const jaccard = union ? intersection / union : 0;
 
-  // Coverage matters more than exact message length.
   return coverage * 0.75 + jaccard * 0.25;
 }
 
@@ -102,17 +110,20 @@ function median(values: number[]): number {
   const sorted = [...values].sort((a, b) => a - b);
   const middle = Math.floor(sorted.length / 2);
 
+  const left = sorted[middle - 1] ?? 0;
+  const right = sorted[middle] ?? 0;
+
   return sorted.length % 2 === 0
-    ? (sorted[middle - 1] + sorted[middle]) / 2
-    : sorted[middle];
+    ? (left + right) / 2
+    : right;
 }
 
 /**
- * Builds a compact writing-style profile from all imported replies.
- * This describes tendencies, not facts or personality.
+ * Builds a writing-style profile from actual Telegram replies.
  */
 export function getStyleProfile(): string {
   const pairs = loadPairs();
+
   const replies = pairs
     .map((pair) => pair.reply.trim())
     .filter((reply) => reply.length > 0);
@@ -120,15 +131,26 @@ export function getStyleProfile(): string {
   if (!replies.length) return "";
 
   const lengths = replies.map((reply) => reply.length);
-  const wordCounts = replies.map((reply) => tokenize(reply).length);
+  const wordCounts = replies.map(
+    (reply) => tokenize(reply).length,
+  );
 
   const lowercaseStarts = replies.filter((reply) => {
     const firstLetter = reply.match(/\p{L}/u)?.[0];
-    return firstLetter ? firstLetter === firstLetter.toLowerCase() : false;
+
+    return firstLetter
+      ? firstLetter === firstLetter.toLowerCase()
+      : false;
   }).length;
 
-  const questionReplies = replies.filter((reply) => reply.includes("?")).length;
-  const exclamationReplies = replies.filter((reply) => reply.includes("!")).length;
+  const questionReplies = replies.filter(
+    (reply) => reply.includes("?"),
+  ).length;
+
+  const exclamationReplies = replies.filter(
+    (reply) => reply.includes("!"),
+  ).length;
+
   const emojiReplies = replies.filter((reply) =>
     /\p{Extended_Pictographic}/u.test(reply),
   ).length;
@@ -158,6 +180,7 @@ export function getStyleExamples(
   limit = 5,
 ): StylePair[] {
   const pairs = loadPairs();
+
   if (!pairs.length) return [];
 
   const df = getDocumentFrequency(pairs);
@@ -165,7 +188,12 @@ export function getStyleExamples(
   const ranked = pairs
     .map((pair) => ({
       pair,
-      score: scorePair(pair, incomingMessage, pairs.length, df),
+      score: scorePair(
+        pair,
+        incomingMessage,
+        pairs.length,
+        df,
+      ),
     }))
     .filter((item) => item.score >= 0.12)
     .sort((a, b) => b.score - a.score);
@@ -176,11 +204,11 @@ export function getStyleExamples(
 
   for (const item of ranked) {
     const replyKey = item.pair.reply.toLowerCase().trim();
+
     if (seenReplies.has(replyKey)) continue;
 
     const chatCount = chatCounts.get(item.pair.chat) ?? 0;
 
-    // Avoid filling the examples with messages from one conversation.
     if (chatCount >= 2) continue;
 
     selected.push(item.pair);
