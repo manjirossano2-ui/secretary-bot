@@ -217,7 +217,6 @@ export function registerBusinessHandlers(bot: Bot): void {
 
     const latest = batch[batch.length - 1];
 
-    // Protect against an empty batch.
     if (!latest) {
       state.processing = false;
       pendingBatches.delete(key);
@@ -231,6 +230,12 @@ export function registerBusinessHandlers(bot: Bot): void {
       if (!msg) return;
 
       const bizConnId = msg.business_connection_id;
+
+      if (!bizConnId) {
+        console.error("Missing business_connection_id");
+        return;
+      }
+
       const chatId = msg.chat.id;
 
       const combinedText = batch
@@ -506,7 +511,6 @@ export function registerBusinessHandlers(bot: Bot): void {
       }
     }
 
-    // Narrow the optional value to a definite string.
     const finalText = text;
 
     if (!finalText) return;
