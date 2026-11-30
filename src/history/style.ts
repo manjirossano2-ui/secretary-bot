@@ -38,8 +38,7 @@ function loadPairs(): StylePair[] {
   if (cachedPairs !== null) return cachedPairs;
 
   const historyPath =
-    process.env.TELEGRAM_HISTORY_PATH ??
-    "/app/data/result.json";
+    process.env.TELEGRAM_HISTORY_PATH ?? "/app/data/result.json";
 
   try {
     const pairs = buildStylePairs(historyPath);
@@ -131,6 +130,34 @@ function scorePair(
   return coverage * 0.75 + jaccard * 0.25;
 }
 
+function selectDiverse(
+  ranked: Array<{ pair: StylePair; score: number }>,
+  limit: number,
+): StylePair[] {
+  const selected: StylePair[] = [];
+  const seenReplies = new Set<string>();
+  const chatCounts = new Map<string, number>();
+
+  for (const item of ranked) {
+    const replyKey = item.pair.reply.toLowerCase().trim();
+
+    if (!replyKey || seenReplies.has(replyKey)) continue;
+
+    const chatCount = chatCounts.get(item.pair.chat) ?? 0;
+
+    // Avoid filling the result with examples from one conversation.
+    if (chatCount >= 2) continue;
+
+    selected.push(item.pair);
+    seenReplies.add(replyKey);
+    chatCounts.set(item.pair.chat, chatCount + 1);
+
+    if (selected.length >= limit) break;
+  }
+
+  return selected;
+}
+
 function getLexicalExamples(
   pairs: StylePair[],
   incomingMessage: string,
@@ -146,44 +173,12 @@ function getLexicalExamples(
   const ranked = pairs
     .map((pair) => ({
       pair,
-      score: scorePair(
-        pair,
-        queryWords,
-        pairs.length,
-        df,
-      ),
+      score: scorePair(pair, queryWords, pairs.length, df),
     }))
-    .filter((item) => item.score >= 0.12)
+    .filter((item) => item.score >= 0.10)
     .sort((a, b) => b.score - a.score);
 
   return selectDiverse(ranked, limit);
-}
-
-function selectDiverse(
-  ranked: Array<{ pair: StylePair; score: number }>,
-  limit: number,
-): StylePair[] {
-  const selected: StylePair[] = [];
-  const seenReplies = new Set<string>();
-  const chatCounts = new Map<string, number>();
-
-  for (const item of ranked) {
-    const replyKey = item.pair.reply.toLowerCase().trim();
-
-    if (seenReplies.has(replyKey)) continue;
-
-    const chatCount = chatCounts.get(item.pair.chat) ?? 0;
-
-    if (chatCount >= 2) continue;
-
-    selected.push(item.pair);
-    seenReplies.add(replyKey);
-    chatCounts.set(item.pair.chat, chatCount + 1);
-
-    if (selected.length >= limit) break;
-  }
-
-  return selected;
 }
 
 function median(values: number[]): number {
@@ -200,6 +195,10 @@ function median(values: number[]): number {
     : right;
 }
 
+function percentage(value: number, total: number): number {
+  return total ? Math.round((value / total) * 100) : 0;
+}
+
 export function getStyleProfile(): string {
   const pairs = loadPairs();
 
@@ -210,9 +209,7 @@ export function getStyleProfile(): string {
   if (!replies.length) return "";
 
   const lengths = replies.map((reply) => reply.length);
-  const wordCounts = replies.map(
-    (reply) => tokenize(reply).length,
-  );
+  const wordCounts = replies.map((reply) => tokenize(reply).length);
 
   const lowercaseStarts = replies.filter((reply) => {
     const firstLetter = reply.match(/\p{L}/u)?.[0];
@@ -222,33 +219,82 @@ export function getStyleProfile(): string {
       : false;
   }).length;
 
-  const questionReplies = replies.filter(
-    (reply) => reply.includes("?"),
+  const questionReplies = replies.filter((reply) =>
+    reply.includes("?"),
   ).length;
 
-  const exclamationReplies = replies.filter(
-    (reply) => reply.includes("!"),
+  const exclamationReplies = replies.filter((reply) =>
+    reply.includes("!"),
   ).length;
 
   const emojiReplies = replies.filter((reply) =>
     /\p{Extended_Pictographic}/u.test(reply),
   ).length;
 
-  const percentage = (value: number) =>
-    Math.round((value / replies.length) * 100);
+  const shortReplies = replies.filter(
+    (reply) => reply.length <= 80,
+  ).length;
 
-  return [
-    "REAL WRITING STYLE PROFILE — calculated from the owner's actual Telegram conversations:",
-    `- Typical reply length: median ${Math.round(median(lengths))} characters.`,
-    `- Typical word count: median ${Math.round(median(wordCounts))} words.`,
-    `- Replies beginning with lowercase letters: ${percentage(lowercaseStarts)}%.`,
-    `- Replies containing a question: ${percentage(questionReplies)}%.`,
-    `- Replies containing an exclamation mark: ${percentage(exclamationReplies)}%.`,
-    `- Replies containing emoji: ${percentage(emojiReplies)}%.`,
+  const multilineReplies = replies.filter(
+    (reply) => reply.includes("\n"),
+  ).length;
+
+  const ellipsisReplies = replies.filter((reply) =>
+    /(?:\.\.\.|…)/u.test(reply),
+  ).length;
+
+  const laughterReplies = replies.filter((reply) =>
+    /\b(?:haha+|hehe+|lol+|lmao+)\b|ахах+|хах+|хех+/iu.test(reply),
+  ).length;
+
+  const emojiCounts = new Map<string, number>();
+
+  for (const reply of replies) {
+    const emojis = reply.match(/\p{Extended_Pictographic}/gu) ?? [];
+
+    for (const emoji of new Set(emojis)) {
+      emojiCounts.set(
+        emoji,
+        (emojiCounts.get(emoji) ?? 0) + 1,
+      );
+    }
+  }
+
+  const commonEmojis = [...emojiCounts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 8)
+    .map(([emoji]) => emoji);
+
+  const lines = [
+    "REAL WRITING STYLE PROFILE — calculated from actual Telegram replies:",
+    `- Median reply length: ${Math.round(median(lengths))} characters.`,
+    `- Median word count: ${Math.round(median(wordCounts))} words.`,
+    `- Lowercase beginnings: ${percentage(lowercaseStarts, replies.length)}%.`,
+    `- Replies containing questions: ${percentage(questionReplies, replies.length)}%.`,
+    `- Replies containing exclamation marks: ${percentage(exclamationReplies, replies.length)}%.`,
+    `- Replies containing emoji: ${percentage(emojiReplies, replies.length)}%.`,
+    `- Short replies (up to 80 characters): ${percentage(shortReplies, replies.length)}%.`,
+    `- Multiline replies: ${percentage(multilineReplies, replies.length)}%.`,
+    `- Replies using ellipses: ${percentage(ellipsisReplies, replies.length)}%.`,
+    `- Replies containing laughter: ${percentage(laughterReplies, replies.length)}%.`,
+  ];
+
+  if (commonEmojis.length) {
+    lines.push(`- Frequently used emoji: ${commonEmojis.join(" ")}`);
+  }
+
+  lines.push(
     "",
-    "Use these as tendencies, not rigid rules. Adapt naturally to the current conversation.",
-    "Do not force questions, emojis, lowercase writing or any other feature into every reply.",
-  ].join("\n");
+    "IMPORTANT:",
+    "- These are statistical tendencies, not mandatory rules.",
+    "- Do not force the same length, punctuation or emoji into every reply.",
+    "- Use the examples retrieved for the current situation to understand how the owner actually responds.",
+    "- Prefer the owner's natural wording and rhythm over generic assistant language.",
+    "- Do not copy entire example replies mechanically.",
+    "- Do not invent personal facts or experiences just to imitate the writing style.",
+  );
+
+  return lines.join("\n");
 }
 
 function getFingerprint(pairs: StylePair[]): string {
@@ -338,7 +384,8 @@ async function loadSavedIndex(
     const savedFingerprint = buffer.toString("hex", 16, 48);
 
     const expectedSize =
-      HEADER_SIZE + count * dimensions * Float32Array.BYTES_PER_ELEMENT;
+      HEADER_SIZE +
+      count * dimensions * Float32Array.BYTES_PER_ELEMENT;
 
     if (
       count !== pairs.length ||
@@ -363,7 +410,7 @@ async function loadSavedIndex(
       dimensions,
       fingerprint,
     };
-  } catch (error) {
+  } catch {
     console.log("No usable saved semantic index found.");
     return null;
   }
@@ -433,11 +480,11 @@ async function buildSemanticIndex(
     if (!vectors) {
       const firstEmbedding = embeddings[0];
 
-if (!firstEmbedding) {
-  throw new Error("OpenAI returned an empty embeddings batch");
-}
+      if (!firstEmbedding) {
+        throw new Error("OpenAI returned an empty embeddings batch");
+      }
 
-dimensions = firstEmbedding.embedding.length;
+      dimensions = firstEmbedding.embedding.length;
 
       if (dimensions !== EMBEDDING_DIMENSIONS) {
         throw new Error(
@@ -546,6 +593,11 @@ function cosineSimilarity(
   return dot / Math.sqrt(queryNorm * vectorNorm);
 }
 
+function normalizeSemanticScore(score: number): number {
+  // Convert cosine similarity into a convenient 0–1 ranking range.
+  return Math.max(0, Math.min(1, (score - 0.15) / 0.65));
+}
+
 async function getSemanticExamples(
   pairs: StylePair[],
   incomingMessage: string,
@@ -555,7 +607,7 @@ async function getSemanticExamples(
   const index = await getSemanticIndex(pairs, apiKey);
 
   const queryEmbeddings = await requestEmbeddings(
-    [incomingMessage],
+    [incomingMessage.slice(0, 6000)],
     apiKey,
   );
 
@@ -565,23 +617,49 @@ async function getSemanticExamples(
     throw new Error("Could not create query embedding");
   }
 
+  const df = getDocumentFrequency(pairs);
+  const queryWords = new Set(tokenize(incomingMessage));
+
   const ranked = pairs
-    .map((pair, i) => ({
-      pair,
-      score: cosineSimilarity(
+    .map((pair, i) => {
+      const semantic = cosineSimilarity(
         query,
         index.vectors,
         i * index.dimensions,
-      ),
-    }))
-    .filter((item) => item.score >= 0.25)
+      );
+
+      const lexical = scorePair(
+        pair,
+        queryWords,
+        pairs.length,
+        df,
+      );
+
+      const semanticNormalized = normalizeSemanticScore(semantic);
+
+      // Meaning is the main signal; word overlap helps distinguish
+      // messages that are about the same specific subject.
+      const combinedScore =
+        semanticNormalized * 0.78 + lexical * 0.22;
+
+      return {
+        pair,
+        score: combinedScore,
+        semantic,
+        lexical,
+      };
+    })
+    .filter(
+      (item) =>
+        item.semantic >= 0.20 || item.lexical >= 0.12,
+    )
     .sort((a, b) => b.score - a.score);
 
   return selectDiverse(ranked, limit);
 }
 
 /**
- * Finds examples by meaning, with lexical fallback.
+ * Finds examples using contextual semantic search and lexical fallback.
  */
 export async function getStyleExamples(
   incomingMessage: string,

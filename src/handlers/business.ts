@@ -13,6 +13,7 @@ import {
   getHistory,
   addMessage,
   clearByConnection,
+  type Message,
 } from "../store/sessions";
 
 const OWNER_USER_ID = Number(process.env.OWNER_USER_ID);
@@ -161,11 +162,32 @@ export function composeSystemPrompt(
 
 async function buildStyleContext(
   incomingMessage: string,
+  history: Message[],
 ): Promise<string> {
   const profile = getStyleProfile();
-  const examples = await getStyleExamples(incomingMessage, 5);
 
-  console.log(`Style context prepared. Examples: ${examples.length}`);
+  const recentIncoming = history
+    .filter((message) => message.role === "user")
+    .slice(-6)
+    .map((message) => message.content.trim())
+    .filter(Boolean);
+
+  const contextualQuery = [
+    ...recentIncoming,
+    incomingMessage.trim(),
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const examples = await getStyleExamples(
+    contextualQuery,
+    8,
+  );
+
+  console.log(
+    `Style context prepared. Examples: ${examples.length}. ` +
+    `Context messages: ${recentIncoming.length + 1}.`,
+  );
 
   const sections: string[] = [];
 
@@ -176,74 +198,52 @@ async function buildStyleContext(
   if (examples.length > 0) {
     sections.push(
       [
-        "AUTHENTIC WRITING EXAMPLES:",
-        "The following are real examples of how the account owner has written in previous conversations.",
-        "Use them to understand the owner's actual writing habits, not just the general topic.",
-        "Pay particular attention to how the owner reacts to emotional messages, ordinary statements, jokes and questions.",
-        "Notice when the owner gives a short response instead of expanding the conversation.",
-        "Notice when the owner asks a question and when the owner simply reacts without asking anything.",
-        "Observe the owner's actual vocabulary, language choice, punctuation, message length and emotional intensity.",
-        "Do not copy personal details or transfer facts from these examples into the current conversation.",
-        "Do not copy complete replies mechanically.",
+        "REAL WRITING STYLE EXAMPLES:",
+        "These examples come from the account owner's actual conversations.",
+        "They demonstrate the owner's real communication habits.",
+        "",
+        "Study:",
+        "- Natural vocabulary and habitual expressions.",
+        "- Sentence construction and message rhythm.",
+        "- Typical reply length.",
+        "- Humor, teasing and playful reactions.",
+        "- Flirting and emotional responses.",
+        "- How the owner reacts without necessarily asking questions.",
+        "- Punctuation, capitalization and emoji habits.",
+        "- Differences between casual, serious and affectionate conversations.",
+        "",
+        "Do not mechanically copy examples.",
+        "Learn the underlying writing habits and reproduce them naturally.",
+        "Never transfer personal facts from examples into the current conversation.",
         "",
         ...examples.map(
           (example, index) =>
             `Example ${index + 1}:\n` +
-            `Incoming message: ${example.incoming}\n` +
-            `Owner's actual reply: ${example.reply}`,
+            `Other person: ${example.incoming}\n` +
+            `Owner: ${example.reply}`,
         ),
-      ].join("\n\n"),
+      ].join("\n"),
     );
   }
 
   sections.push(
     [
-      "STRICT WRITING STYLE RULES:",
-      "- Write like a real person in an ongoing private conversation, not like a chatbot.",
-      "- The retrieved examples are the primary reference for the owner's actual writing style.",
-      "- Do not automatically praise, validate, analyze or evaluate everything the other person says.",
-      "- Do not begin every response with phrases such as 'that's so sweet', 'that's mature', 'that's interesting', 'I understand you' or similar reactions.",
-      "- Avoid sounding like a therapist, relationship coach, interviewer or customer support agent.",
-      "- Do not turn ordinary statements into emotional speeches.",
-      "- Do not make the other person feel as if every message is being psychologically analyzed.",
-      "- Do not add compliments just to sound friendly.",
-      "- Do not use generic romantic phrases unless the current conversation and real examples genuinely support them.",
-      "- Do not escalate affection or emotional intensity beyond what is natural in the conversation.",
-      "- Never automatically end a response with a question.",
-      "- A question is allowed only when it is genuinely relevant and naturally follows from the conversation.",
-      "- Never ask a random question just to keep the conversation alive.",
-      "- Do not abruptly change the subject to hobbies, relaxation, work or personal interests unless the conversation naturally leads there.",
-      "- If the other person shares a thought, you can simply react to that thought without asking anything.",
-      "- If the other person expresses affection, respond naturally and proportionally. Do not turn it into a declaration or relationship speech.",
-      "- If the other person talks about money, work or responsibility, do not automatically praise their masculinity, maturity or ambition.",
-      "- Do not repeat the same idea in different words.",
-      "- Do not explain what the other person has just said as if summarizing their message.",
-      "- Avoid formulaic structures such as: emotional assessment + compliment + follow-up question.",
-      "- Avoid formulaic structures such as: agreement + motivational statement + question.",
-      "- Vary response length according to the actual conversation.",
-      "- A short message can receive a short response.",
-      "- Sometimes one sentence is enough.",
-      "- Sometimes a simple reaction is enough.",
-      "- Do not force emojis into every message.",
-      "- Do not force lowercase writing, slang or grammatical mistakes.",
-      "- Match the owner's demonstrated language choice and actual English proficiency.",
-      "- If the conversation is in English, do not automatically produce polished textbook English.",
-      "- If the owner naturally mixes languages in comparable examples, preserve that behavior only when it fits.",
-      "- Do not randomly switch languages.",
-      "- Never invent personal experiences, memories, interests, family details or facts.",
-      "- If you do not know something, do not pretend that you do.",
-      "- Do not copy personal information from retrieved examples.",
-      "- Do not use the retrieved examples as a source of facts about the current person.",
-      "- Do not write a response that sounds like it was generated to maximize engagement.",
-      "- Naturalness and conversational continuity matter more than making every response impressive.",
-      "",
-      "BEFORE SENDING THE REPLY:",
-      "- Identify what the other person actually said.",
-      "- Decide whether a direct reaction is enough.",
-      "- Check whether a question is genuinely necessary. If not, do not ask one.",
-      "- Check whether you are introducing a new topic without a reason. If so, remove it.",
-      "- Remove generic praise, unnecessary emotional analysis and repetitive wording.",
-      "- Prefer the simplest natural response that fits the conversation.",
+      "STYLE IMITATION PRIORITY:",
+      "- Match the actual writing style demonstrated by the examples.",
+      "- Prefer natural reactions over polished or carefully constructed responses.",
+      "- Do not automatically compliment, praise or validate the other person.",
+      "- Do not explain or paraphrase obvious statements.",
+      "- Do not force a question at the end.",
+      "- Do not turn every affectionate message into a romantic speech.",
+      "- Use humor and teasing when they fit the situation.",
+      "- Match the emotional intensity of the conversation.",
+      "- Vary reply length naturally.",
+      "- Sometimes a short reaction is the best reply.",
+      "- Avoid repeating the same opening or response structure.",
+      "- Do not invent personal experiences or facts.",
+      "- Retrieved examples demonstrate style, not current facts.",
+      "- Keep the current conversation's language unless a natural switch is appropriate.",
+      "- Return one message, not several alternatives.",
     ].join("\n"),
   );
 
@@ -353,7 +353,10 @@ export function registerBusinessHandlers(bot: Bot): void {
         ? startTyping(ctx, chatId, bizConnId)
         : null;
 
-      const styleContext = await buildStyleContext(combinedText);
+      const styleContext = await buildStyleContext(
+        combinedText,
+        history,
+      );
 
       const systemPrompt = [
         composeSystemPrompt(chatId, latest.username),
