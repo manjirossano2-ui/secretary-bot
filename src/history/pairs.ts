@@ -1,3 +1,4 @@
+
 import { importTelegramHistory } from "./importer";
 import { USER_FROM_ID } from "./userIdentity";
 
@@ -24,7 +25,6 @@ export type StylePair = {
 
 export function buildStylePairs(filePath: string): StylePair[] {
   const history = importTelegramHistory(filePath);
-
   const pairs: StylePair[] = [];
 
   for (const chat of history.chats as Chat[]) {
@@ -34,11 +34,10 @@ export function buildStylePairs(filePath: string): StylePair[] {
       const current = messages[i];
       const next = messages[i + 1];
 
-      const currentIsOtherPerson =
-        current.from_id !== USER_FROM_ID;
+      if (!current || !next) continue;
 
-      const nextIsUser =
-        next.from_id === USER_FROM_ID;
+      const currentIsOtherPerson = current.from_id !== USER_FROM_ID;
+      const nextIsUser = next.from_id === USER_FROM_ID;
 
       if (
         currentIsOtherPerson &&
