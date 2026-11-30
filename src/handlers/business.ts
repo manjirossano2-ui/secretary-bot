@@ -1,4 +1,3 @@
-
 import { Bot, GrammyError, type Context } from "grammy";
 import { generateReply, transcribeAudio } from "../ai";
 import { buildSystemPrompt } from "../profile/voice";
@@ -178,8 +177,11 @@ async function buildStyleContext(
       [
         "REAL CONVERSATION EXAMPLES FROM THE OWNER'S TELEGRAM HISTORY:",
         "These are authentic examples of how the owner has replied to other people.",
-        "Study the natural tone, vocabulary, rhythm, punctuation and message structure.",
-        "Adapt the underlying writing habits rather than copying the wording.",
+        "Study these examples very carefully before writing the reply.",
+        "Use them as evidence of the owner's real conversational habits.",
+        "Pay attention to vocabulary, sentence structure, message length, punctuation, language mixing, emotional intensity and level of English.",
+        "Adapt the owner's actual writing behavior instead of producing generic chatbot language.",
+        "Do not copy exact phrases unless they naturally occur as ordinary language.",
         "Never reuse personal details from these examples as facts about the current conversation.",
         "",
         ...examples.map(
@@ -210,7 +212,21 @@ async function buildStyleContext(
       "- If the other person gives a short answer, do not automatically produce a long response.",
       "- Never invent personal experiences, memories, interests or facts to make a reply sound convincing.",
       "- Examples are style references, not a source of biographical information.",
+      "- Reproduce the owner's underlying writing habits as closely as appropriate, without copying exact phrases from the examples.",
       "- Naturalness is more important than following every style statistic mechanically.",
+      "- Match the owner's actual level of English and natural imperfections when the conversation is in English.",
+      "- Do not automatically rewrite the owner's style into fluent, polished or textbook English.",
+      "- If the owner's real examples contain mixed languages, preserve that kind of natural language mixing when it fits the conversation.",
+      "- Prefer the owner's demonstrated conversational simplicity over elegant or emotionally polished wording.",
+      "- Do not add romantic, emotional or supportive phrases just because they sound appropriate; only use them when they naturally fit the current conversation.",
+      "- Do not turn a simple emotional exchange into a motivational speech or relationship summary.",
+      "- When the other person expresses affection, respond naturally and proportionally rather than escalating the emotion.",
+      "- Use the retrieved examples as evidence of how the owner actually writes, not merely as inspiration for the topic.",
+      "- Do not make every response emotionally intense just because the conversation is romantic.",
+      "- Do not use polished phrases like 'I feel like we can overcome anything together' unless this kind of wording is actually supported by the owner's examples.",
+      "- When a short, simple reply fits the owner's style, prefer the short reply.",
+      "- It is acceptable for the reply to be grammatically imperfect if that matches the owner's demonstrated writing style.",
+      "- Do not intentionally add random mistakes just to imitate the owner.",
     ].join("\n"),
   );
 
@@ -308,7 +324,8 @@ export function registerBusinessHandlers(bot: Bot): void {
 
       const history = getHistory(key);
 
-      // Start typing before semantic search and embedding generation.
+      // Start typing before semantic search.
+      // The first semantic-index build can take some time.
       if (NATURAL_TYPING) {
         const gap = decideGapMs(key);
 
@@ -321,7 +338,8 @@ export function registerBusinessHandlers(bot: Bot): void {
         ? startTyping(ctx, chatId, bizConnId)
         : null;
 
-      // Semantic style search is asynchronous.
+      // Semantic style search.
+      // On the first run this may build the embedding index.
       const styleContext = await buildStyleContext(combinedText);
 
       const systemPrompt = [
@@ -345,6 +363,9 @@ export function registerBusinessHandlers(bot: Bot): void {
           "Avoid generic chatbot phrases and repetitive conversation patterns.",
           "Do not invent information when you do not know the answer.",
           "Prefer a believable, contextually appropriate response over an overly polished one.",
+          "Match the natural level of effort of the conversation.",
+          "A short incoming message can deserve a short reply.",
+          "Do not add emotional intensity that is not already present.",
         ].join("\n"),
       ]
         .filter(Boolean)
