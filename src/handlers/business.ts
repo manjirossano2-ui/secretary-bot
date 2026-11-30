@@ -21,10 +21,8 @@ const SYSTEM_PROMPT =
 const COMPOSED_SYSTEM_PROMPT = buildSystemPrompt(SYSTEM_PROMPT);
 const OWNER_TIMEZONE = process.env.OWNER_TIMEZONE ?? "Asia/Tashkent";
 
-// Wait after the last incoming message before generating a reply.
 const BATCH_WAIT_MS = 6000;
 
-// Natural reply pacing.
 const NATURAL_TYPING =
   (process.env.NATURAL_TYPING ?? "true").toLowerCase() !== "false";
 
@@ -199,17 +197,16 @@ async function notifyOwner(
 }
 
 export function registerBusinessHandlers(bot: Bot): void {
-
   async function processBatch(key: string): Promise<void> {
     const state = pendingBatches.get(key);
 
-    if (!state || state.processing || state.messages.length === 0) {
-      return;
-    }
+    if (!state) return;
 
-    if (state.timer) {
-      clearTimeout(state.timer);
-      state.timer = null;
+    // The timer has fired, so clear its reference immediately.
+    state.timer = null;
+
+    if (state.processing || state.messages.length === 0) {
+      return;
     }
 
     state.processing = true;
@@ -219,6 +216,14 @@ export function registerBusinessHandlers(bot: Bot): void {
     let typing: { stop: () => void } | null = null;
 
     const latest = batch[batch.length - 1];
+
+    // Protect against an empty batch.
+    if (!latest) {
+      state.processing = false;
+      pendingBatches.delete(key);
+      return;
+    }
+
     const ctx = latest.ctx;
     const msg = ctx.update.business_message;
 
@@ -236,9 +241,7 @@ export function registerBusinessHandlers(bot: Bot): void {
         `Processing ${batch.length} message(s) together in chat ${chatId}.`,
       );
 
-      // Retrieve all available stored conversation history.
       const history = getHistory(key);
-
       const styleExamples = getStyleExamples(combinedText, 5);
 
       const styleContext =
@@ -302,7 +305,7 @@ export function registerBusinessHandlers(bot: Bot): void {
         await notifyOwner(
           ctx,
           `⚠️ The model failed to answer chat ${chatId}: ${
-            (err as Error).message
+            err instanceof Error ? err.message : String(err)
           }`,
         );
 
@@ -323,7 +326,6 @@ export function registerBusinessHandlers(bot: Bot): void {
           business_connection_id: bizConnId,
         });
 
-        // Save the complete incoming batch as one user turn.
         addMessage(key, "user", combinedText);
         addMessage(key, "model", reply);
 
@@ -345,7 +347,7 @@ export function registerBusinessHandlers(bot: Bot): void {
         await notifyOwner(
           ctx,
           `⚠️ Couldn't send reply to chat ${chatId}: ${
-            (err as Error).message
+            err instanceof Error ? err.message : String(err)
           }`,
         );
       }
@@ -354,8 +356,6 @@ export function registerBusinessHandlers(bot: Bot): void {
 
       state.processing = false;
 
-      // If more messages arrived during generation,
-      // wait for another quiet period before answering.
       if (state.messages.length > 0 && !state.timer) {
         state.timer = setTimeout(() => {
           void processBatch(key);
@@ -463,7 +463,6 @@ export function registerBusinessHandlers(bot: Bot): void {
       ` in chat ${chatId}`,
     );
 
-    // Never reply to the owner's own messages.
     if (fromId !== undefined && fromId === OWNER_USER_ID) {
       return;
     }
@@ -499,7 +498,7 @@ export function registerBusinessHandlers(bot: Bot): void {
         await notifyOwner(
           ctx,
           `⚠️ Couldn't transcribe a voice message in chat ${chatId}: ${
-            (err as Error).message
+            err instanceof Error ? err.message : String(err)
           }`,
         );
 
@@ -507,7 +506,10 @@ export function registerBusinessHandlers(bot: Bot): void {
       }
     }
 
-    if (!text) return;
+    // Narrow the optional value to a definite string.
+    const finalText = text;
+
+    if (!finalText) return;
 
     const key = sessionKey(bizConnId, chatId);
 
@@ -525,7 +527,7 @@ export function registerBusinessHandlers(bot: Bot): void {
 
     state.messages.push({
       ctx,
-      text,
+      text: finalText,
       username: msg.from?.username,
     });
 
