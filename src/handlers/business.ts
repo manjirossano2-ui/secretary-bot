@@ -4,7 +4,10 @@ import { generateReply, transcribeAudio } from "../ai";
 import { buildSystemPrompt } from "../profile/voice";
 import { getContactContext } from "../profile/contacts";
 import { buildFactsContext } from "../profile/facts";
-import { getStyleExamples } from "../history/style";
+import {
+  getStyleExamples,
+  getStyleProfile,
+} from "../history/style";
 import {
   sessionKey,
   getHistory,
@@ -156,6 +159,60 @@ export function composeSystemPrompt(
     .join("\n\n");
 }
 
+function buildStyleContext(incomingMessage: string): string {
+  const profile = getStyleProfile();
+  const examples = getStyleExamples(incomingMessage, 5);
+
+  const sections: string[] = [];
+
+  if (profile) {
+    sections.push(profile);
+  }
+
+  if (examples.length > 0) {
+    sections.push(
+      [
+        "REAL CONVERSATION EXAMPLES FROM THE OWNER'S TELEGRAM HISTORY:",
+        "These are authentic examples of how the owner has replied to other people.",
+        "Study the natural tone, vocabulary, rhythm, punctuation and message structure.",
+        "Adapt the underlying writing habits rather than copying the wording.",
+        "Never reuse personal details from these examples as facts about the current conversation.",
+        "",
+        ...examples.map(
+          (example, index) =>
+            `Example ${index + 1}:\n` +
+            `Incoming message: ${example.incoming}\n` +
+            `Owner's actual reply: ${example.reply}`,
+        ),
+      ].join("\n\n"),
+    );
+  }
+
+  sections.push(
+    [
+      "STYLE IMITATION RULES:",
+      "- Prioritize the owner's demonstrated writing habits over generic chatbot language.",
+      "- Do not sound like a customer support agent, interviewer or enthusiastic assistant.",
+      "- Avoid generic reactions such as 'That's interesting!', 'Great!', 'Tell me more!' unless they genuinely fit.",
+      "- Do not automatically end every reply with a question.",
+      "- Do not turn one simple message into several questions.",
+      "- Do not overexplain obvious things.",
+      "- Do not artificially compliment the other person.",
+      "- Avoid repetitive openings, predictable reactions and forced friendliness.",
+      "- Use natural variations in reply length. Sometimes a short sentence is enough.",
+      "- Do not force slang, emojis, lowercase writing or mistakes into every message.",
+      "- Respond to the actual meaning and emotional tone of the message.",
+      "- If the other person is joking, respond naturally instead of explaining the joke.",
+      "- If the other person gives a short answer, do not automatically produce a long response.",
+      "- Never invent personal experiences, memories, interests or facts to make a reply sound convincing.",
+      "- Examples are style references, not a source of biographical information.",
+      "- Naturalness is more important than following every style statistic mechanically.",
+    ].join("\n"),
+  );
+
+  return sections.join("\n\n");
+}
+
 async function transcribeVoice(
   ctx: Context,
   fileId: string,
@@ -202,7 +259,6 @@ export function registerBusinessHandlers(bot: Bot): void {
 
     if (!state) return;
 
-    // The timer has fired, so clear its reference immediately.
     state.timer = null;
 
     if (state.processing || state.messages.length === 0) {
@@ -247,22 +303,12 @@ export function registerBusinessHandlers(bot: Bot): void {
       );
 
       const history = getHistory(key);
-      const styleExamples = getStyleExamples(combinedText, 5);
 
-      const styleContext =
-        styleExamples.length > 0
-          ? [
-              "Examples of previous replies. Use these as style guidance only.",
-              "Do not copy them verbatim.",
-              "",
-              ...styleExamples.map(
-                (example, index) =>
-                  `Example ${index + 1}:\n` +
-                  `Incoming: ${example.incoming}\n` +
-                  `Owner reply: ${example.reply}`,
-              ),
-            ].join("\n\n")
-          : "";
+      const styleContext = buildStyleContext(combinedText);
+
+      console.log(
+        `Style context prepared. Examples: ${getStyleExamples(combinedText, 5).length}`,
+      );
 
       const systemPrompt = [
         composeSystemPrompt(chatId, latest.username),
@@ -277,6 +323,14 @@ export function registerBusinessHandlers(bot: Bot): void {
           "Address all important unanswered questions naturally.",
           "Do not repeat answers.",
           "Use previous context to understand references and maintain continuity.",
+          "",
+          "CONVERSATION NATURALNESS:",
+          "Do not ask a question just to keep the conversation going.",
+          "Do not force a new topic when the current topic has naturally ended.",
+          "Do not respond to every detail individually if one natural response covers the message.",
+          "Avoid generic chatbot phrases and repetitive conversation patterns.",
+          "Do not invent information when you do not know the answer.",
+          "Prefer a believable, contextually appropriate response over an overly polished one.",
         ].join("\n"),
       ]
         .filter(Boolean)
