@@ -257,6 +257,67 @@ function ownerContext(): string {
 }
 
 
+type ReplyLanguage = "english" | "russian" | "ukrainian" | "unknown";
+
+function detectReplyLanguage(text: string): ReplyLanguage {
+  const cleaned = text.replace(/\[\[MEDIA:[^\]]+\]\]/gi, "");
+  const cyrillic = (cleaned.match(/[А-Яа-яЁёІіЇїЄєҐґ]/g) ?? []).length;
+  const latin = (cleaned.match(/[A-Za-z]/g) ?? []).length;
+
+  if (cyrillic === 0 && latin === 0) {
+    return "unknown";
+  }
+
+  if (cyrillic > latin) {
+    const ukrainianMarkers = (cleaned.match(/[ІіЇїЄєҐґ]/g) ?? []).length;
+    return ukrainianMarkers > 0 ? "ukrainian" : "russian";
+  }
+
+  return "english";
+}
+
+function detectIncomingLanguage(text: string): ReplyLanguage {
+  const cleaned = text.trim();
+  const cyrillic = (cleaned.match(/[А-Яа-яЁёІіЇїЄєҐґ]/g) ?? []).length;
+  const latin = (cleaned.match(/[A-Za-z]/g) ?? []).length;
+
+  if (cyrillic === 0 && latin === 0) {
+    return "unknown";
+  }
+
+  if (cyrillic > latin) {
+    const ukrainianMarkers = (cleaned.match(/[ІіЇїЄєҐґ]/g) ?? []).length;
+    return ukrainianMarkers > 0 ? "ukrainian" : "russian";
+  }
+
+  return "english";
+}
+
+function languageName(language: ReplyLanguage): string {
+  switch (language) {
+    case "english":
+      return "ENGLISH";
+    case "russian":
+      return "RUSSIAN";
+    case "ukrainian":
+      return "UKRAINIAN";
+    default:
+      return "the language already established by the conversation";
+  }
+}
+
+function isLanguageMismatch(
+  incoming: ReplyLanguage,
+  reply: string,
+): boolean {
+  if (incoming === "unknown") {
+    return false;
+  }
+
+  const replyLanguage = detectReplyLanguage(reply);
+  return replyLanguage !== "unknown" && replyLanguage !== incoming;
+}
+
 export function composeSystemPrompt(
   chatId: number,
   username?: string,
@@ -384,14 +445,16 @@ async function buildStyleContext(
       "- Natural conversation can end a turn without asking anything back.",
 
       "LANGUAGE MATCHING:",
-      "- Reply in the same language as the latest incoming message.",
-      "- If the latest incoming message is in English, reply in English.",
-      "- If the latest incoming message is in Russian, reply in Russian.",
-      "- If the latest incoming message is in Ukrainian, reply in Ukrainian.",
-      "- Do not switch languages merely because previous messages or system instructions use another language.",
-      "- Conversation history may contain multiple languages. Use the language of the latest incoming message as the default language for the reply.",
+      "- The language of the LATEST INCOMING MESSAGE is the hard output-language rule for this reply.",
+      "- If the latest incoming message is in English, the reply MUST be in English.",
+      "- If the latest incoming message is in Russian, the reply MUST be in Russian.",
+      "- If the latest incoming message is in Ukrainian, the reply MUST be in Ukrainian.",
+      "- Do not let older messages, retrieved examples, the system prompt, persona facts, or previous language override this rule.",
+      "- Do not switch languages because the conversation history contains another language.",
+      "- Do not include Russian or Ukrainian filler words in an English reply, and do not include English filler words in a Russian/Ukrainian reply, unless they are an actual proper noun, title, quoted text, or necessary part of the topic.",
       "- If the latest message mixes languages, use the dominant language of that message.",
       "- If the latest message contains only emojis, a sticker, or a GIF with no clear language, continue using the language of the immediately preceding user message.",
+      "- Before returning the reply, silently check its language against the latest incoming message. If they differ, rewrite the reply completely in the required language.",
 
       "- Return one message, not several alternatives.",
     ].join("\n"),
@@ -715,6 +778,13 @@ export function registerBusinessHandlers(
 
           styleContext,
 
+          [
+            "STRICT LANGUAGE FOR THIS REPLY:",
+            `Latest incoming message language: ${languageName(detectIncomingLanguage(combinedText))}.`,
+            "This is a runtime instruction for the current message only.",
+            "Follow it even if older conversation history uses another language.",
+          ].join("\n"),
+
           mediaContext,
 
           [
@@ -890,12 +960,44 @@ export function registerBusinessHandlers(
       let rawReply: string;
 
       try {
+        const incomingLanguage =
+          detectIncomingLanguage(combinedText);
+
         rawReply =
           await generateReply(
             systemPrompt,
             history,
             combinedText,
           );
+
+        if (
+          isLanguageMismatch(
+            incomingLanguage,
+            rawReply,
+          )
+        ) {
+          console.warn(
+            `Language mismatch detected in chat ${chatId}: ` +
+            `expected ${incomingLanguage}, got ${detectReplyLanguage(rawReply)}. Retrying.`,
+          );
+
+          const correctionPrompt = [
+            systemPrompt,
+            "LANGUAGE CORRECTION REQUIRED:",
+            `The latest incoming message is in ${languageName(incomingLanguage)}.`,
+            "Your previous draft used the wrong language.",
+            `Rewrite the reply entirely in ${languageName(incomingLanguage)}.`,
+            "Do not translate the whole conversation or explain the correction.",
+            "Return only the final reply.",
+          ].join("\n\n");
+
+          rawReply =
+            await generateReply(
+              correctionPrompt,
+              history,
+              combinedText,
+            );
+        }
       } catch (err) {
         console.error(
           `Model error for chat ${chatId}:`,
