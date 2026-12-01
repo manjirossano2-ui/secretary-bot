@@ -1,4 +1,4 @@
-import { Bot } from "grammy";
+import { Bot, type Context } from "grammy";
 import { handleOwnerMessage } from "./admin";
 import {
   addMedia,
@@ -18,9 +18,10 @@ interface PendingMedia {
 
 const pendingMedia = new Map<number, PendingMedia>();
 
-function isOwner(userId?: number): boolean {
+function isOwner(userId: number | undefined): boolean {
   return (
     Number.isFinite(OWNER_USER_ID) &&
+    userId !== undefined &&
     userId === OWNER_USER_ID
   );
 }
@@ -35,9 +36,15 @@ function isOwner(userId?: number): boolean {
  * /save_media laugh_gif gif смешной GIF
  */
 async function handleSaveMediaCommand(
-  ctx: any,
+  ctx: Context,
   text: string,
-): Promise<boolean> {
+): Promise<void> {
+  const userId = ctx.from?.id;
+
+  if (userId === undefined) {
+    return;
+  }
+
   const args = text.trim().split(/\s+/);
 
   if (args.length < 3) {
@@ -53,7 +60,7 @@ async function handleSaveMediaCommand(
       ].join("\n"),
     );
 
-    return true;
+    return;
   }
 
   const id = args[0];
@@ -65,10 +72,10 @@ async function handleSaveMediaCommand(
       'TYPE должен быть "sticker" или "gif".',
     );
 
-    return true;
+    return;
   }
 
-  pendingMedia.set(ctx.from.id, {
+  pendingMedia.set(userId, {
     id,
     type,
     description,
@@ -80,30 +87,28 @@ async function handleSaveMediaCommand(
       `Тип: ${type}`,
       `Описание: ${description}`,
       "",
-      `Теперь отправь ${type === "sticker" ? "стикер" : "GIF"}.`,
+      `Теперь отправь ${
+        type === "sticker" ? "стикер" : "GIF"
+      }.`,
     ].join("\n"),
   );
-
-  return true;
 }
 
-/**
- * Handles normal (non-business) messages sent directly to the bot.
- *
- * Owner:
- * - /save_media starts media collection
- * - next sticker/GIF is saved to media library
- * - other text goes to admin.ts
- *
- * Everyone else:
- * - receives the normal canned reply
- */
 export function registerDirectHandlers(bot: Bot): void {
-  // Start media saving mode.
+  /**
+   * Owner text messages.
+   *
+   * /save_media is handled here.
+   * Everything else continues to admin.ts exactly as before.
+   */
   bot.on("message", async (ctx) => {
-    if (ctx.chat.type !== "private") return;
+    if (ctx.chat.type !== "private") {
+      return;
+    }
 
-    if (!isOwner(ctx.from?.id)) {
+    const userId = ctx.from?.id;
+
+    if (!isOwner(userId)) {
       return;
     }
 
@@ -125,12 +130,21 @@ export function registerDirectHandlers(bot: Bot): void {
     );
   });
 
-  // Receive sticker selected by owner.
+  /**
+   * Owner sends a sticker after /save_media.
+   */
   bot.on("message:sticker", async (ctx) => {
-    if (ctx.chat.type !== "private") return;
-    if (!isOwner(ctx.from?.id)) return;
+    if (ctx.chat.type !== "private") {
+      return;
+    }
 
-    const pending = pendingMedia.get(ctx.from.id);
+    const userId = ctx.from?.id;
+
+    if (!isOwner(userId) || userId === undefined) {
+      return;
+    }
+
+    const pending = pendingMedia.get(userId);
 
     if (!pending) {
       return;
@@ -151,7 +165,7 @@ export function registerDirectHandlers(bot: Bot): void {
       pending.description,
     );
 
-    pendingMedia.delete(ctx.from.id);
+    pendingMedia.delete(userId);
 
     await ctx.reply(
       [
@@ -163,12 +177,21 @@ export function registerDirectHandlers(bot: Bot): void {
     );
   });
 
-  // Receive GIF selected by owner.
+  /**
+   * Owner sends a GIF after /save_media.
+   */
   bot.on("message:animation", async (ctx) => {
-    if (ctx.chat.type !== "private") return;
-    if (!isOwner(ctx.from?.id)) return;
+    if (ctx.chat.type !== "private") {
+      return;
+    }
 
-    const pending = pendingMedia.get(ctx.from.id);
+    const userId = ctx.from?.id;
+
+    if (!isOwner(userId) || userId === undefined) {
+      return;
+    }
+
+    const pending = pendingMedia.get(userId);
 
     if (!pending) {
       return;
@@ -189,7 +212,7 @@ export function registerDirectHandlers(bot: Bot): void {
       pending.description,
     );
 
-    pendingMedia.delete(ctx.from.id);
+    pendingMedia.delete(userId);
 
     await ctx.reply(
       [
@@ -201,10 +224,17 @@ export function registerDirectHandlers(bot: Bot): void {
     );
   });
 
-  // Non-owner private messages.
+  /**
+   * Non-owner private messages.
+   */
   bot.on("message", async (ctx) => {
-    if (ctx.chat.type !== "private") return;
-    if (isOwner(ctx.from?.id)) return;
+    if (ctx.chat.type !== "private") {
+      return;
+    }
+
+    if (isOwner(ctx.from?.id)) {
+      return;
+    }
 
     await ctx.reply(DIRECT_REPLY);
   });
