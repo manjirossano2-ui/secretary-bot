@@ -1270,7 +1270,7 @@ export function registerBusinessHandlers(
       console.log(
         `Messages deleted in chat ${del.chat.id} ` +
         `(connection ${del.business_connection_id})`,
-      );
+      ); 
     },
   );
 }
