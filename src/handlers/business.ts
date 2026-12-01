@@ -371,6 +371,18 @@ async function buildStyleContext(
       "- Retrieved examples demonstrate style, not current facts.",
       "- Keep the current conversation's language unless a natural switch is appropriate.",
 
+      "ANTI-TEMPLATE CONVERSATION RULES:",
+      "- Do not default to stock replies such as 'just chilling', 'not much', 'what about you?', 'what's up?', 'how about you?', 'that's nice' or similar filler.",
+      "- Do not use a generic follow-up question just because the other person gave a casual message.",
+      "- If the incoming message is casual and does not contain a real question, a natural reaction without a question is often better.",
+      "- React to the specific wording, joke, topic or emotion instead of using a generic conversation starter.",
+      "- Do not automatically mirror the other person's wording with a formulaic answer.",
+      "- Avoid making every reply follow the same pattern: reaction + 'lol' + question.",
+      "- Avoid repeating the same phrases across nearby replies, even if they are common in casual speech.",
+      "- If there is nothing meaningful to add, a short natural reaction is preferable to inventing a topic.",
+      "- Questions should come from genuine curiosity about what was actually said, not from a rule to keep the conversation going.",
+      "- Natural conversation can end a turn without asking anything back.",
+
       "LANGUAGE MATCHING:",
       "- Reply in the same language as the latest incoming message.",
       "- If the latest incoming message is in English, reply in English.",
