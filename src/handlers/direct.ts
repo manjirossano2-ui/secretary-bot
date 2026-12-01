@@ -28,15 +28,6 @@ function isOwner(userId: number | undefined): boolean {
   );
 }
 
-/**
- * /save_media ID TYPE DESCRIPTION
- *
- * Examples:
- *
- * /save_media laugh sticker смешной смех
- * /save_media love sticker милый
- * /save_media laugh_gif gif смешной GIF
- */
 async function handleSaveMediaCommand(
   ctx: Context,
   text: string,
@@ -47,13 +38,8 @@ async function handleSaveMediaCommand(
     return;
   }
 
-  // Remove the command itself.
-  //
-  // "/save_media laugh sticker смешной смех"
-  //
-  // becomes:
-  //
-  // ["laugh", "sticker", "смешной", "смех"]
+  // /save_media laugh sticker смешной смех
+  // -> ["laugh", "sticker", "смешной", "смех"]
   const args = text.trim().split(/\s+/).slice(1);
 
   if (args.length < 3) {
@@ -74,21 +60,14 @@ async function handleSaveMediaCommand(
 
   const id = args[0] ?? "";
   const type = args[1] as MediaType;
-  const description =
-    args.slice(2).join(" ") ?? "";
+  const description = args.slice(2).join(" ");
 
   if (!id) {
-    await ctx.reply(
-      "Не указан ID медиа.",
-    );
-
+    await ctx.reply("Не указан ID медиа.");
     return;
   }
 
-  if (
-    type !== "sticker" &&
-    type !== "gif"
-  ) {
+  if (type !== "sticker" && type !== "gif") {
     await ctx.reply(
       'TYPE должен быть "sticker" или "gif".',
     );
@@ -109,9 +88,7 @@ async function handleSaveMediaCommand(
       `Описание: ${description}`,
       "",
       `Теперь отправь ${
-        type === "sticker"
-          ? "стикер"
-          : "GIF"
+        type === "sticker" ? "стикер" : "GIF"
       }.`,
     ].join("\n"),
   );
@@ -121,10 +98,17 @@ export function registerDirectHandlers(
   bot: Bot,
 ): void {
   /**
-   * Owner text messages.
+   * ALL private messages from the owner.
    *
-   * /save_media is handled here.
-   * Everything else continues to admin.ts.
+   * Text:
+   *   /save_media ...
+   *   other commands -> admin.ts
+   *
+   * Sticker:
+   *   saved to media library
+   *
+   * GIF:
+   *   saved to media library
    */
   bot.on("message", async (ctx) => {
     if (ctx.chat.type !== "private") {
@@ -133,154 +117,127 @@ export function registerDirectHandlers(
 
     const userId = ctx.from?.id;
 
-    if (!isOwner(userId)) {
-      return;
-    }
+    // Owner handling
+    if (isOwner(userId)) {
+      if (userId === undefined) {
+        return;
+      }
 
-    const text = ctx.message.text;
+      // -----------------------------------------
+      // STICKER
+      // -----------------------------------------
 
-    if (!text) {
-      return;
-    }
+      if (ctx.message.sticker) {
+        const pending = pendingMedia.get(userId);
 
-    if (
-      text === "/save_media" ||
-      text.startsWith("/save_media ")
-    ) {
-      await handleSaveMediaCommand(
+        if (!pending) {
+          return;
+        }
+
+        if (pending.type !== "sticker") {
+          await ctx.reply(
+            "Сейчас ожидается GIF, а не стикер.",
+          );
+
+          return;
+        }
+
+        addMedia(
+          pending.id,
+          "sticker",
+          ctx.message.sticker.file_id,
+          pending.description,
+        );
+
+        pendingMedia.delete(userId);
+
+        await ctx.reply(
+          [
+            "Стикер сохранён ✅",
+            "",
+            `ID: ${pending.id}`,
+            `Описание: ${pending.description}`,
+          ].join("\n"),
+        );
+
+        return;
+      }
+
+      // -----------------------------------------
+      // GIF / ANIMATION
+      // -----------------------------------------
+
+      if (ctx.message.animation) {
+        const pending = pendingMedia.get(userId);
+
+        if (!pending) {
+          return;
+        }
+
+        if (pending.type !== "gif") {
+          await ctx.reply(
+            "Сейчас ожидается стикер, а не GIF.",
+          );
+
+          return;
+        }
+
+        addMedia(
+          pending.id,
+          "gif",
+          ctx.message.animation.file_id,
+          pending.description,
+        );
+
+        pendingMedia.delete(userId);
+
+        await ctx.reply(
+          [
+            "GIF сохранён ✅",
+            "",
+            `ID: ${pending.id}`,
+            `Описание: ${pending.description}`,
+          ].join("\n"),
+        );
+
+        return;
+      }
+
+      // -----------------------------------------
+      // TEXT
+      // -----------------------------------------
+
+      const text = ctx.message.text;
+
+      if (!text) {
+        return;
+      }
+
+      if (
+        text === "/save_media" ||
+        text.startsWith("/save_media ")
+      ) {
+        await handleSaveMediaCommand(
+          ctx,
+          text,
+        );
+
+        return;
+      }
+
+      // Everything else goes to existing admin logic.
+      await handleOwnerMessage(
         ctx,
+        OWNER_USER_ID,
         text,
       );
 
       return;
     }
 
-    await handleOwnerMessage(
-      ctx,
-      OWNER_USER_ID,
-      text,
-    );
-  });
-
-  /**
-   * Owner sends a sticker after /save_media.
-   */
-  bot.on(
-    "message:sticker",
-    async (ctx) => {
-      if (ctx.chat.type !== "private") {
-        return;
-      }
-
-      const userId = ctx.from?.id;
-
-      if (
-        !isOwner(userId) ||
-        userId === undefined
-      ) {
-        return;
-      }
-
-      const pending =
-        pendingMedia.get(userId);
-
-      if (!pending) {
-        return;
-      }
-
-      if (pending.type !== "sticker") {
-        await ctx.reply(
-          "Сейчас ожидается GIF, а не стикер.",
-        );
-
-        return;
-      }
-
-      addMedia(
-        pending.id,
-        "sticker",
-        ctx.message.sticker.file_id,
-        pending.description,
-      );
-
-      pendingMedia.delete(userId);
-
-      await ctx.reply(
-        [
-          "Стикер сохранён ✅",
-          "",
-          `ID: ${pending.id}`,
-          `Описание: ${pending.description}`,
-        ].join("\n"),
-      );
-    },
-  );
-
-  /**
-   * Owner sends a GIF after /save_media.
-   */
-  bot.on(
-    "message:animation",
-    async (ctx) => {
-      if (ctx.chat.type !== "private") {
-        return;
-      }
-
-      const userId = ctx.from?.id;
-
-      if (
-        !isOwner(userId) ||
-        userId === undefined
-      ) {
-        return;
-      }
-
-      const pending =
-        pendingMedia.get(userId);
-
-      if (!pending) {
-        return;
-      }
-
-      if (pending.type !== "gif") {
-        await ctx.reply(
-          "Сейчас ожидается стикер, а не GIF.",
-        );
-
-        return;
-      }
-
-      addMedia(
-        pending.id,
-        "gif",
-        ctx.message.animation.file_id,
-        pending.description,
-      );
-
-      pendingMedia.delete(userId);
-
-      await ctx.reply(
-        [
-          "GIF сохранён ✅",
-          "",
-          `ID: ${pending.id}`,
-          `Описание: ${pending.description}`,
-        ].join("\n"),
-      );
-    },
-  );
-
-  /**
-   * Non-owner private messages.
-   */
-  bot.on("message", async (ctx) => {
-    if (ctx.chat.type !== "private") {
-      return;
-    }
-
-    if (isOwner(ctx.from?.id)) {
-      return;
-    }
+    // -----------------------------------------
+    // NON-OWNER PRIVATE CHAT
+    // -----------------------------------------
 
     await ctx.reply(DIRECT_REPLY);
   });
