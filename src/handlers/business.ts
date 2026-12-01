@@ -89,8 +89,7 @@ function sleep(
 
 
 function randRange(
-  [min, max]:
-    readonly [number, number],
+  [min, max]: readonly [number, number],
 ): number {
-  return (
-    min +
+  return min + Math.random() * (max - min);
+}
