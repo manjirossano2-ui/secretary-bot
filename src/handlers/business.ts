@@ -133,6 +133,111 @@ function typingMs(
 }
 
 
+
+function detectLanguage(
+  text: string,
+): "english" | "russian" | "ukrainian" | "other" {
+  const value = text.trim().toLowerCase();
+  if (!value) return "other";
+
+  const cyrillic = value.match(/[а-яёіїєґ]/g)?.length ?? 0;
+  const latin = value.match(/[a-z]/g)?.length ?? 0;
+
+  const ukrainianMarkers =
+    (value.match(/[іїєґ]/g)?.length ?? 0) +
+    (value.match(/\\b(це|що|як|ти|ви|я|не|так|мені|тебе|вас|зараз|дуже|ще|де|звідки|граю|граєш)\\b/g)?.length ?? 0) * 2;
+
+  const russianMarkers =
+    (value.match(/[ё]/g)?.length ?? 0) +
+    (value.match(/\\b(это|что|как|ты|вы|я|не|так|мне|тебя|вас|сейчас|очень|ещё|где|откуда|играю|играешь)\\b/g)?.length ?? 0) * 2;
+
+  const englishMarkers =
+    (value.match(/\\b(i|im|i'm|you|your|what|where|why|how|are|is|am|do|does|did|from|about|with|and|the|a|an|to|of|in|on|my|me|remember|playing|play|like|lol|hey|sup|yeah|nah|not|much|just|really|still|here|there|now)\\b/g)?.length ?? 0) * 2 +
+    (value.match(/\\b(what's|where's|how's|don't|can't|won't|isn't|aren't|didn't)\\b/g)?.length ?? 0) * 2;
+
+  if (ukrainianMarkers > russianMarkers && ukrainianMarkers > 0) return "ukrainian";
+  if (russianMarkers > ukrainianMarkers && russianMarkers > 0) return "russian";
+  if (englishMarkers > 0 && latin >= cyrillic) return "english";
+  if (cyrillic > latin) return "russian";
+  if (latin > 0) return "english";
+  return "other";
+}
+
+function languageGuardFailed(
+  reply: string,
+  expectedLanguage: "english" | "russian" | "ukrainian" | "other",
+): boolean {
+  const value = reply.trim().toLowerCase();
+  if (!value || expectedLanguage === "other") return false;
+
+  const cyrillic = value.match(/[а-яёіїєґ]/g)?.length ?? 0;
+  const latin = value.match(/[a-z]/g)?.length ?? 0;
+
+  if (expectedLanguage === "english") return cyrillic >= 2;
+
+  if (expectedLanguage === "russian") {
+    const russianMarkers =
+      (value.match(/[а-яё]/g)?.length ?? 0) +
+      (value.match(/\\b(это|что|как|ты|вы|я|не|так|мне|тебя|вас|сейчас|очень|ещё|где|откуда|играю|играешь)\\b/g)?.length ?? 0) * 2;
+    return latin > 4 && russianMarkers < 2;
+  }
+
+  if (expectedLanguage === "ukrainian") {
+    const ukrainianMarkers =
+      (value.match(/[іїєґ]/g)?.length ?? 0) +
+      (value.match(/\\b(це|що|як|ти|ви|я|не|так|мені|тебе|вас|зараз|дуже|ще|де|звідки|граю|граєш)\\b/g)?.length ?? 0) * 2;
+    return latin > 4 && ukrainianMarkers < 2;
+  }
+
+  return false;
+}
+
+function buildLanguageGuard(
+  language: "english" | "russian" | "ukrainian" | "other",
+): string {
+  if (language === "english") {
+    return [
+      "HARD LANGUAGE GUARD:",
+      "The latest incoming message is ENGLISH.",
+      "Your reply MUST be entirely in English.",
+      "Do not use Russian or Ukrainian words, Cyrillic text, or Russian/Ukrainian phrases.",
+      "Do not follow the language of older messages if it conflicts with the latest message.",
+      "Reply to the latest message specifically.",
+    ].join("\
+");
+  }
+
+  if (language === "russian") {
+    return [
+      "HARD LANGUAGE GUARD:",
+      "The latest incoming message is RUSSIAN.",
+      "Your reply MUST be entirely in Russian.",
+      "Do not switch to English or Ukrainian because older messages use another language.",
+      "Reply to the latest message specifically.",
+    ].join("\
+");
+  }
+
+  if (language === "ukrainian") {
+    return [
+      "HARD LANGUAGE GUARD:",
+      "The latest incoming message is UKRAINIAN.",
+      "Your reply MUST be entirely in Ukrainian.",
+      "Do not switch to English or Russian because older messages use another language.",
+      "Reply to the latest message specifically.",
+    ].join("\
+");
+  }
+
+  return [
+    "HARD LANGUAGE GUARD:",
+    "The latest message has no reliable language signal.",
+    "Use the language of the immediately preceding user message.",
+    "Reply to the latest message specifically.",
+  ].join("\
+");
+}
+
 function startTyping(
   ctx: Context,
   chatId: number,
@@ -256,67 +361,6 @@ function ownerContext(): string {
   );
 }
 
-
-type ReplyLanguage = "english" | "russian" | "ukrainian" | "unknown";
-
-function detectReplyLanguage(text: string): ReplyLanguage {
-  const cleaned = text.replace(/\[\[MEDIA:[^\]]+\]\]/gi, "");
-  const cyrillic = (cleaned.match(/[А-Яа-яЁёІіЇїЄєҐґ]/g) ?? []).length;
-  const latin = (cleaned.match(/[A-Za-z]/g) ?? []).length;
-
-  if (cyrillic === 0 && latin === 0) {
-    return "unknown";
-  }
-
-  if (cyrillic > latin) {
-    const ukrainianMarkers = (cleaned.match(/[ІіЇїЄєҐґ]/g) ?? []).length;
-    return ukrainianMarkers > 0 ? "ukrainian" : "russian";
-  }
-
-  return "english";
-}
-
-function detectIncomingLanguage(text: string): ReplyLanguage {
-  const cleaned = text.trim();
-  const cyrillic = (cleaned.match(/[А-Яа-яЁёІіЇїЄєҐґ]/g) ?? []).length;
-  const latin = (cleaned.match(/[A-Za-z]/g) ?? []).length;
-
-  if (cyrillic === 0 && latin === 0) {
-    return "unknown";
-  }
-
-  if (cyrillic > latin) {
-    const ukrainianMarkers = (cleaned.match(/[ІіЇїЄєҐґ]/g) ?? []).length;
-    return ukrainianMarkers > 0 ? "ukrainian" : "russian";
-  }
-
-  return "english";
-}
-
-function languageName(language: ReplyLanguage): string {
-  switch (language) {
-    case "english":
-      return "ENGLISH";
-    case "russian":
-      return "RUSSIAN";
-    case "ukrainian":
-      return "UKRAINIAN";
-    default:
-      return "the language already established by the conversation";
-  }
-}
-
-function isLanguageMismatch(
-  incoming: ReplyLanguage,
-  reply: string,
-): boolean {
-  if (incoming === "unknown") {
-    return false;
-  }
-
-  const replyLanguage = detectReplyLanguage(reply);
-  return replyLanguage !== "unknown" && replyLanguage !== incoming;
-}
 
 export function composeSystemPrompt(
   chatId: number,
@@ -445,16 +489,14 @@ async function buildStyleContext(
       "- Natural conversation can end a turn without asking anything back.",
 
       "LANGUAGE MATCHING:",
-      "- The language of the LATEST INCOMING MESSAGE is the hard output-language rule for this reply.",
-      "- If the latest incoming message is in English, the reply MUST be in English.",
-      "- If the latest incoming message is in Russian, the reply MUST be in Russian.",
-      "- If the latest incoming message is in Ukrainian, the reply MUST be in Ukrainian.",
-      "- Do not let older messages, retrieved examples, the system prompt, persona facts, or previous language override this rule.",
-      "- Do not switch languages because the conversation history contains another language.",
-      "- Do not include Russian or Ukrainian filler words in an English reply, and do not include English filler words in a Russian/Ukrainian reply, unless they are an actual proper noun, title, quoted text, or necessary part of the topic.",
+      "- Reply in the same language as the latest incoming message.",
+      "- If the latest incoming message is in English, reply in English.",
+      "- If the latest incoming message is in Russian, reply in Russian.",
+      "- If the latest incoming message is in Ukrainian, reply in Ukrainian.",
+      "- Do not switch languages merely because previous messages or system instructions use another language.",
+      "- Conversation history may contain multiple languages. Use the language of the latest incoming message as the default language for the reply.",
       "- If the latest message mixes languages, use the dominant language of that message.",
       "- If the latest message contains only emojis, a sticker, or a GIF with no clear language, continue using the language of the immediately preceding user message.",
-      "- Before returning the reply, silently check its language against the latest incoming message. If they differ, rewrite the reply completely in the required language.",
 
       "- Return one message, not several alternatives.",
     ].join("\n"),
@@ -754,6 +796,13 @@ export function registerBusinessHandlers(
             )
           : null;
 
+      const latestLanguage =
+        detectLanguage(latest.text);
+
+      console.log(
+        `Detected latest message language: ${latestLanguage} for chat ${chatId}.`,
+      );
+
       const styleContext =
         await buildStyleContext(
           combinedText,
@@ -777,13 +826,6 @@ export function registerBusinessHandlers(
           ),
 
           styleContext,
-
-          [
-            "STRICT LANGUAGE FOR THIS REPLY:",
-            `Latest incoming message language: ${languageName(detectIncomingLanguage(combinedText))}.`,
-            "This is a runtime instruction for the current message only.",
-            "Follow it even if older conversation history uses another language.",
-          ].join("\n"),
 
           mediaContext,
 
@@ -950,6 +992,10 @@ export function registerBusinessHandlers(
             "If media naturally fits the reply and a suitable item exists, include one MEDIA command exactly as instructed.",
             "Return only the reply and optional MEDIA command.",
           ].join("\n"),
+
+          buildLanguageGuard(
+            latestLanguage,
+          ),
         ]
           .filter(Boolean)
           .join("\n\n");
@@ -960,9 +1006,6 @@ export function registerBusinessHandlers(
       let rawReply: string;
 
       try {
-        const incomingLanguage =
-          detectIncomingLanguage(combinedText);
-
         rawReply =
           await generateReply(
             systemPrompt,
@@ -970,33 +1013,53 @@ export function registerBusinessHandlers(
             combinedText,
           );
 
+        let guardReply =
+          extractMediaCommand(rawReply).text;
+
         if (
-          isLanguageMismatch(
-            incomingLanguage,
-            rawReply,
+          languageGuardFailed(
+            guardReply,
+            latestLanguage,
           )
         ) {
           console.warn(
-            `Language mismatch detected in chat ${chatId}: ` +
-            `expected ${incomingLanguage}, got ${detectReplyLanguage(rawReply)}. Retrying.`,
+            `Language guard failed for chat ${chatId}. ` +
+            `Expected ${latestLanguage}. Retrying generation.`,
           );
 
-          const correctionPrompt = [
-            systemPrompt,
-            "LANGUAGE CORRECTION REQUIRED:",
-            `The latest incoming message is in ${languageName(incomingLanguage)}.`,
-            "Your previous draft used the wrong language.",
-            `Rewrite the reply entirely in ${languageName(incomingLanguage)}.`,
-            "Do not translate the whole conversation or explain the correction.",
-            "Return only the final reply.",
-          ].join("\n\n");
+          const retryPrompt =
+            [
+              systemPrompt,
+              "",
+              "FINAL LANGUAGE OVERRIDE:",
+              buildLanguageGuard(latestLanguage),
+              "The previous draft violated the language requirement.",
+              "Generate a completely new reply.",
+              "Do not reuse the previous wording.",
+              "Reply specifically to the latest incoming message.",
+            ].join("\n");
 
           rawReply =
             await generateReply(
-              correctionPrompt,
+              retryPrompt,
               history,
               combinedText,
             );
+
+          guardReply =
+            extractMediaCommand(rawReply).text;
+
+          if (
+            languageGuardFailed(
+              guardReply,
+              latestLanguage,
+            )
+          ) {
+            console.error(
+              `Language guard still failed for chat ${chatId} after retry. ` +
+              `Expected ${latestLanguage}.`,
+            );
+          }
         }
       } catch (err) {
         console.error(
