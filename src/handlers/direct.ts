@@ -2,6 +2,7 @@ import { Bot, type Context } from "grammy";
 import { handleOwnerMessage } from "./admin";
 import {
   addMedia,
+  listMedia,
   type MediaType,
 } from "../media/library";
 
@@ -96,6 +97,30 @@ async function handleSaveMediaCommand(
   );
 }
 
+async function handleMediaListCommand(
+  ctx: Context,
+): Promise<void> {
+  const media = listMedia();
+
+  if (media.length === 0) {
+    await ctx.reply("Медиатека пустая.");
+    return;
+  }
+
+  const lines: string[] = [
+    `MEDIA LIBRARY (${media.length}):`,
+    "",
+  ];
+
+  for (const item of media) {
+    lines.push(
+      `${item.type.toUpperCase()} | ${item.id} | ${item.description}`,
+    );
+  }
+
+  await ctx.reply(lines.join("\n"));
+}
+
 export function registerDirectHandlers(
   bot: Bot,
 ): void {
@@ -104,6 +129,7 @@ export function registerDirectHandlers(
    *
    * Owner:
    * - /save_media
+   * - /media_list
    * - sticker
    * - GIF
    * - other text -> admin
@@ -275,6 +301,10 @@ export function registerDirectHandlers(
         return;
       }
 
+      // -----------------------------------------------
+      // /save_media
+      // -----------------------------------------------
+
       if (
         text === "/save_media" ||
         text.startsWith("/save_media ")
@@ -286,6 +316,22 @@ export function registerDirectHandlers(
 
         return;
       }
+
+      // -----------------------------------------------
+      // /media_list
+      // -----------------------------------------------
+
+      if (
+        text === "/media_list"
+      ) {
+        await handleMediaListCommand(ctx);
+
+        return;
+      }
+
+      // -----------------------------------------------
+      // OTHER OWNER TEXT
+      // -----------------------------------------------
 
       await handleOwnerMessage(
         ctx,
