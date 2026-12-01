@@ -10,7 +10,6 @@ import {
 import {
   sessionKey,
   getHistory,
-  getRecentHistory,
   addMessage,
   clearByConnection,
   type Message,
@@ -18,7 +17,6 @@ import {
 
 const OWNER_USER_ID = Number(process.env.OWNER_USER_ID);
 const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN ?? "";
-
 const SYSTEM_PROMPT =
   process.env.SYSTEM_PROMPT ??
   "You are a helpful personal assistant replying on behalf of the account owner.";
@@ -39,21 +37,6 @@ const AWAY_CHANCE_ACTIVE = 0.08;
 const AWAY_CHANCE_IDLE = 0.3;
 
 const lastReplyAt = new Map<string, number>();
-
-/**
- * How many recent messages are sent to the final reply-generation call.
- *
- * Older messages are still stored and analyzed separately.
- */
-const RECENT_CONTEXT_MESSAGES = 80;
-
-/**
- * Maximum number of messages that the conversation-analysis
- * pass is allowed to inspect.
- *
- * The sessions store itself keeps up to 1000 messages.
- */
-const MAX_ANALYSIS_MESSAGES = 1000;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -176,21 +159,18 @@ export function composeSystemPrompt(
     .join("\n\n");
 }
 
-/**
- * Builds the style context from the owner's actual conversations.
- *
- * IMPORTANT:
- * This is intentionally separate from conversation understanding.
- *
- * Conversation history tells us WHAT is happening.
- * Style examples tell us HOW the owner normally writes.
- */
 async function buildStyleContext(
   incomingMessage: string,
   history: Message[],
 ): Promise<string> {
   const profile = getStyleProfile();
 
+  /*
+   * Style retrieval should focus on the current conversational situation,
+   * not blindly search the entire current chat.
+   *
+   * The actual current chat history is still passed separately to OpenAI.
+   */
   const recentIncoming = history
     .filter((message) => message.role === "user")
     .slice(-6)
@@ -211,7 +191,7 @@ async function buildStyleContext(
 
   console.log(
     `Style context prepared. Examples: ${examples.length}. ` +
-      `Context messages: ${recentIncoming.length + 1}.`,
+    `Context messages: ${recentIncoming.length + 1}.`,
   );
 
   const sections: string[] = [];
@@ -273,95 +253,6 @@ async function buildStyleContext(
   );
 
   return sections.join("\n\n");
-}
-
-/**
- * First stage:
- * analyze the conversation itself.
- *
- * This does NOT write the reply.
- *
- * It looks at the whole stored conversation so that the final
- * generation step knows what is actually going on between the
- * people instead of treating every incoming message as an isolated
- * prompt.
- */
-async function buildConversationContext(
-  history: Message[],
-  incomingMessage: string,
-): Promise<string> {
-  if (history.length === 0) {
-    return [
-      "CONVERSATION CONTEXT:",
-      "This is the beginning of the available conversation.",
-      `Current incoming message: ${incomingMessage}`,
-    ].join("\n");
-  }
-
-  const analysisHistory = history.slice(-MAX_ANALYSIS_MESSAGES);
-
-  const analysisPrompt = [
-    "You are a conversation-context analyzer.",
-    "",
-    "Your job is NOT to write the reply.",
-    "Your job is to understand what is happening in the conversation so another model can write the reply naturally.",
-    "",
-    "Analyze the conversation as an actual ongoing chat between two people.",
-    "",
-    "Determine:",
-    "- What the relationship and communication dynamic currently feels like.",
-    "- The current topic or topics.",
-    "- What the other person is actually saying or asking now.",
-    "- Any unanswered questions or unresolved points from earlier messages.",
-    "- Important references to earlier parts of the conversation.",
-    "- What the other person appears to expect from the reply.",
-    "- Emotional tone and intensity.",
-    "- Whether the latest message is serious, casual, joking, teasing, affectionate, irritated, neutral, etc.",
-    "- Whether a short reaction, normal reply, or longer response makes sense.",
-    "- Things that should NOT be mentioned because they would feel random or unnatural.",
-    "- Any important continuity that should be preserved.",
-    "",
-    "Do not invent facts.",
-    "Do not psychoanalyze unnecessarily.",
-    "Do not assume hidden intentions without evidence.",
-    "Do not write a response.",
-    "Do not give multiple possible responses.",
-    "",
-    "Keep this analysis concise and practical.",
-    "",
-    "CURRENT INCOMING MESSAGE:",
-    incomingMessage,
-    "",
-    "FULL AVAILABLE CONVERSATION HISTORY:",
-    ...analysisHistory.map(
-      (message, index) =>
-        `${index + 1}. ${
-          message.role === "user" ? "OTHER PERSON" : "OWNER"
-        }: ${message.content}`,
-    ),
-  ].join("\n");
-
-  try {
-    const analysis = await generateReply(
-      analysisPrompt,
-      [],
-      "Analyze the conversation above. Return only the conversation context analysis.",
-    );
-
-    return [
-      "CONVERSATION CONTEXT ANALYSIS:",
-      "Use this analysis to understand the ongoing conversation.",
-      "It describes context, not a script to copy.",
-      analysis,
-    ].join("\n");
-  } catch (err) {
-    console.error("Conversation context analysis failed:", err);
-
-    return [
-      "CONVERSATION CONTEXT ANALYSIS:",
-      "Context analysis was unavailable. Use the recent conversation history directly.",
-    ].join("\n");
-  }
 }
 
 async function transcribeVoice(
@@ -453,21 +344,26 @@ export function registerBusinessHandlers(bot: Bot): void {
         `Processing ${batch.length} message(s) together in chat ${chatId}.`,
       );
 
-      /**
-       * Complete stored conversation.
+      /*
+       * IMPORTANT:
        *
-       * This can now contain up to 1000 messages.
+       * sessions.ts now stores up to 1000 messages per chat.
+       *
+       * We deliberately load the complete available history here.
+       * There is NO separate AI "conversation analysis" request.
+       *
+       * The same final OpenAI request receives:
+       *   1. system instructions
+       *   2. up to 1000 previous messages
+       *   3. the current incoming batch
+       *
+       * This lets the model reason over the whole stored conversation
+       * while keeping the architecture to one generation request.
        */
-      const fullHistory = getHistory(key);
+      const history = getHistory(key);
 
-      /**
-       * Recent detailed context for the final reply.
-       *
-       * Older history is still analyzed by buildConversationContext().
-       */
-      const recentHistory = getRecentHistory(
-        key,
-        RECENT_CONTEXT_MESSAGES,
+      console.log(
+        `Loaded ${history.length} stored conversation messages for chat ${chatId}.`,
       );
 
       if (NATURAL_TYPING) {
@@ -482,46 +378,50 @@ export function registerBusinessHandlers(bot: Bot): void {
         ? startTyping(ctx, chatId, bizConnId)
         : null;
 
-      /**
-       * Run conversation understanding BEFORE writing the reply.
-       *
-       * This is the important new layer.
-       */
-      const conversationContext =
-        await buildConversationContext(
-          fullHistory,
-          combinedText,
-        );
-
-      /**
-       * Style retrieval is still based on the actual writing style
-       * system that already exists in the project.
+      /*
+       * Style examples are retrieved from result.json.
+       * Current conversation history is handled separately by OpenAI.
        */
       const styleContext = await buildStyleContext(
         combinedText,
-        fullHistory,
+        history,
       );
 
       const systemPrompt = [
         composeSystemPrompt(chatId, latest.username),
-
-        conversationContext,
-
         styleContext,
-
         [
-          "LATEST MESSAGE / BATCH:",
+          "CURRENT CONVERSATION CONTEXT:",
+          `You have access to the full available stored conversation history for this chat.`,
+          `The history contains ${history.length} previous message entries.`,
+          "",
+          "Read the conversation history before deciding how to reply.",
+          "Do not treat the latest message as an isolated conversation.",
+          "Use earlier messages whenever they are relevant to the current situation.",
+          "Remember previous topics, promises, preferences, jokes, disagreements, plans, names, references and conversational context.",
+          "If an earlier topic is no longer relevant, do not force it into the reply.",
+          "Do not mention that you were given conversation history.",
+          "Do not summarize the history to the other person.",
+          "",
+          "MESSAGE BATCH ANALYSIS:",
           "The latest user input may contain several consecutive messages.",
           "Analyze all of them together as one conversation sequence.",
+          "Identify the main point, questions, emotions and intentions.",
           "Respond once to the complete sequence, not separately to each message.",
+          "Address important unanswered questions naturally.",
+          "Do not repeat answers.",
+          "Use previous context to understand references and maintain continuity.",
           "",
-          "RESPONSE GENERATION:",
-          "- Use the conversation context to understand what is actually happening.",
-          "- Use the recent conversation history for exact wording and continuity.",
-          "- Use the older conversation analysis for long-term context.",
-          "- Use the style examples to reproduce the owner's natural writing habits.",
-          "- The conversation context is guidance, not text to copy.",
-          "- The style examples are guidance, not text to copy.",
+          "RESPONSE RHYTHM:",
+          "- Match the natural rhythm of the current conversation.",
+          "- Match the approximate length and energy of the incoming message when appropriate.",
+          "- A short incoming message often deserves a short response.",
+          "- A long or emotionally involved message can deserve a longer response.",
+          "- Do not make a response longer just because you can.",
+          "- Do not make every reply look equally polished or complete.",
+          "- Natural conversation can contain short reactions, fragments, jokes, teasing and casual wording.",
+          "- Do not turn every message into a carefully written paragraph.",
+          "- Do not add a question just to keep the conversation alive.",
           "",
           "CONVERSATION NATURALNESS:",
           "- Respond to what was actually said, not to an imagined deeper meaning.",
@@ -536,19 +436,24 @@ export function registerBusinessHandlers(bot: Bot): void {
           "- Maintain continuity with the existing conversation.",
           "- Never invent facts or personal experiences.",
           "- Keep the response proportional to the incoming messages.",
-          "- Do not produce multiple alternative replies.",
-          "- Write exactly one natural message.",
+          "- Do not produce multiple alternative replies. Write one natural response.",
           "",
-          "VERY IMPORTANT:",
-          "Do not write like an AI assistant.",
-          "Do not explain that you are analyzing the conversation.",
-          "Do not mention prompts, instructions, context, style examples, memory or AI.",
-          "Do not produce polished generic social-media language.",
-          "Do not use filler such as 'that's sweet', 'I love that', 'here's a little one for you', or similar generic phrases unless that exact kind of reaction genuinely fits the conversation.",
-          "A short, imperfect, casual human reaction is often better than a polished paragraph.",
-          "Match the natural rhythm and approximate length of the message you are replying to.",
-          "If the other person writes one short sentence, do not automatically answer with a long paragraph.",
-          "If they send several substantial messages, address the important points without artificially making the response long.",
+          "IMPORTANT HUMAN-LIKE BEHAVIOR:",
+          "- Do not sound like a customer support agent.",
+          "- Do not sound like an assistant explaining things unless the conversation actually calls for an explanation.",
+          "- Do not use generic phrases such as 'that's interesting', 'I understand', 'that sounds nice', 'aww, that's sweet' unless they genuinely fit the owner's demonstrated style.",
+          "- Do not manufacture enthusiasm.",
+          "- Do not manufacture romance.",
+          "- Do not manufacture empathy.",
+          "- Do not add compliments simply because the other person said something personal.",
+          "- React naturally first; elaborate only when the conversation requires it.",
+          "- It is completely acceptable for the best reply to be very short.",
+          "- It is completely acceptable for the best reply to contain no question.",
+          "- Do not force the conversation forward.",
+          "",
+          "OUTPUT:",
+          "Write exactly one reply that could naturally be sent as the account owner's next message.",
+          "Return only that reply.",
         ].join("\n"),
       ]
         .filter(Boolean)
@@ -559,16 +464,9 @@ export function registerBusinessHandlers(bot: Bot): void {
       let reply: string;
 
       try {
-        /**
-         * Final response generation uses the recent detailed
-         * conversation plus the long-term analysis.
-         *
-         * This prevents the final request from becoming huge
-         * while still giving it awareness of the entire chat.
-         */
         reply = await generateReply(
           systemPrompt,
-          recentHistory,
+          history,
           combinedText,
         );
       } catch (err) {
@@ -598,12 +496,9 @@ export function registerBusinessHandlers(bot: Bot): void {
           business_connection_id: bizConnId,
         });
 
-        /**
-         * Save the incoming batch and our reply only AFTER
-         * Telegram successfully accepted the outgoing message.
-         *
-         * This preserves the existing behavior and prevents
-         * failed sends from polluting the conversation history.
+        /*
+         * Save the incoming batch and our reply only after Telegram
+         * confirms the outgoing message was sent successfully.
          */
         addMessage(key, "user", combinedText);
         addMessage(key, "model", reply);
@@ -621,10 +516,7 @@ export function registerBusinessHandlers(bot: Bot): void {
           return;
         }
 
-        console.error(
-          `Failed to send reply to chat ${chatId}:`,
-          err,
-        );
+        console.error(`Failed to send reply to chat ${chatId}:`, err);
 
         await notifyOwner(
           ctx,
@@ -689,9 +581,7 @@ export function registerBusinessHandlers(bot: Bot): void {
 
       clearByConnection(conn.id);
 
-      console.log(
-        `Business connection disabled: ${conn.id}`,
-      );
+      console.log(`Business connection disabled: ${conn.id}`);
 
       await notifyOwner(
         ctx,
@@ -710,21 +600,21 @@ export function registerBusinessHandlers(bot: Bot): void {
 
     console.log(
       `Business connection active: ${conn.id} ` +
-        `(user_chat_id=${conn.user_chat_id}, can_reply=${canReply})`,
+      `(user_chat_id=${conn.user_chat_id}, can_reply=${canReply})`,
     );
 
     await notifyOwner(
       ctx,
       `✅ Secretary Mode active.\n` +
-        `Connection ID: ${conn.id}\n` +
-        `can_reply: ${canReply}`,
+      `Connection ID: ${conn.id}\n` +
+      `can_reply: ${canReply}`,
     );
 
     if (!canReply) {
       await notifyOwner(
         ctx,
         "⚠️ This connection does NOT grant reply permission. " +
-          "Enable 'Reply to messages' in Telegram → Chat Automation.",
+        "Enable 'Reply to messages' in Telegram → Chat Automation.",
       );
     }
   });
@@ -743,14 +633,11 @@ export function registerBusinessHandlers(bot: Bot): void {
 
     console.log(
       `business_message from id=${fromId}` +
-        `${msg.from?.username ? ` @${msg.from.username}` : ""}` +
-        ` in chat ${chatId}`,
+      `${msg.from?.username ? ` @${msg.from.username}` : ""}` +
+      ` in chat ${chatId}`,
     );
 
-    if (
-      fromId !== undefined &&
-      fromId === OWNER_USER_ID
-    ) {
+    if (fromId !== undefined && fromId === OWNER_USER_ID) {
       return;
     }
 
@@ -797,10 +684,7 @@ export function registerBusinessHandlers(bot: Bot): void {
 
     if (!finalText) return;
 
-    const key = sessionKey(
-      bizConnId,
-      chatId,
-    );
+    const key = sessionKey(bizConnId, chatId);
 
     let state = pendingBatches.get(key);
 
@@ -822,7 +706,7 @@ export function registerBusinessHandlers(bot: Bot): void {
 
     console.log(
       `Queued message in chat ${chatId}. ` +
-        `Pending messages: ${state.messages.length}`,
+      `Pending messages: ${state.messages.length}`,
     );
 
     scheduleBatch(key);
@@ -834,7 +718,7 @@ export function registerBusinessHandlers(bot: Bot): void {
 
     console.log(
       `Messages deleted in chat ${del.chat.id} ` +
-        `(connection ${del.business_connection_id})`,
+      `(connection ${del.business_connection_id})`,
     );
   });
 }
