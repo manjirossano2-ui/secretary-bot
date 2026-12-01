@@ -38,8 +38,6 @@ async function handleSaveMediaCommand(
     return;
   }
 
-  // /save_media laugh sticker смешной смех
-  // -> ["laugh", "sticker", "смешной", "смех"]
   const args = text.trim().split(/\s+/).slice(1);
 
   if (args.length < 3) {
@@ -81,6 +79,10 @@ async function handleSaveMediaCommand(
     description,
   });
 
+  console.log(
+    `[MEDIA] Waiting for ${type} from owner ${userId}: ${id}`,
+  );
+
   await ctx.reply(
     [
       `Готово: ${id}`,
@@ -98,17 +100,16 @@ export function registerDirectHandlers(
   bot: Bot,
 ): void {
   /**
-   * ALL private messages from the owner.
+   * ALL private messages.
    *
-   * Text:
-   *   /save_media ...
-   *   other commands -> admin.ts
+   * Owner:
+   * - /save_media
+   * - sticker
+   * - GIF
+   * - other text -> admin
    *
-   * Sticker:
-   *   saved to media library
-   *
-   * GIF:
-   *   saved to media library
+   * Other users:
+   * - canned reply
    */
   bot.on("message", async (ctx) => {
     if (ctx.chat.type !== "private") {
@@ -117,24 +118,47 @@ export function registerDirectHandlers(
 
     const userId = ctx.from?.id;
 
-    // Owner handling
+    // ==================================================
+    // OWNER
+    // ==================================================
+
     if (isOwner(userId)) {
       if (userId === undefined) {
         return;
       }
 
-      // -----------------------------------------
+      console.log(
+        `[MESSAGE] owner=${userId} type=${getMessageType(ctx)}`,
+      );
+
+      // -----------------------------------------------
       // STICKER
-      // -----------------------------------------
+      // -----------------------------------------------
 
       if (ctx.message.sticker) {
+        console.log(
+          `[MEDIA] Sticker received. file_id=${ctx.message.sticker.file_id}`,
+        );
+
         const pending = pendingMedia.get(userId);
 
         if (!pending) {
+          console.log(
+            "[MEDIA] Sticker received but no pending media command.",
+          );
+
+          await ctx.reply(
+            "Стикер получил, но нет активной команды /save_media.",
+          );
+
           return;
         }
 
         if (pending.type !== "sticker") {
+          console.log(
+            `[MEDIA] Wrong media type. Expected ${pending.type}, received sticker.`,
+          );
+
           await ctx.reply(
             "Сейчас ожидается GIF, а не стикер.",
           );
@@ -142,35 +166,58 @@ export function registerDirectHandlers(
           return;
         }
 
-        addMedia(
-          pending.id,
-          "sticker",
-          ctx.message.sticker.file_id,
-          pending.description,
-        );
+        try {
+          addMedia(
+            pending.id,
+            "sticker",
+            ctx.message.sticker.file_id,
+            pending.description,
+          );
 
-        pendingMedia.delete(userId);
+          pendingMedia.delete(userId);
 
-        await ctx.reply(
-          [
-            "Стикер сохранён ✅",
-            "",
-            `ID: ${pending.id}`,
-            `Описание: ${pending.description}`,
-          ].join("\n"),
-        );
+          console.log(
+            `[MEDIA] Sticker saved successfully: ${pending.id}`,
+          );
+
+          await ctx.reply(
+            [
+              "Стикер сохранён ✅",
+              "",
+              `ID: ${pending.id}`,
+              `Описание: ${pending.description}`,
+            ].join("\n"),
+          );
+        } catch (error) {
+          console.error(
+            "[MEDIA] Failed to save sticker:",
+            error,
+          );
+
+          await ctx.reply(
+            "Стикер получил, но не смог сохранить его. Смотри лог Railway.",
+          );
+        }
 
         return;
       }
 
-      // -----------------------------------------
+      // -----------------------------------------------
       // GIF / ANIMATION
-      // -----------------------------------------
+      // -----------------------------------------------
 
       if (ctx.message.animation) {
+        console.log(
+          `[MEDIA] GIF received. file_id=${ctx.message.animation.file_id}`,
+        );
+
         const pending = pendingMedia.get(userId);
 
         if (!pending) {
+          await ctx.reply(
+            "GIF получил, но нет активной команды /save_media.",
+          );
+
           return;
         }
 
@@ -182,30 +229,45 @@ export function registerDirectHandlers(
           return;
         }
 
-        addMedia(
-          pending.id,
-          "gif",
-          ctx.message.animation.file_id,
-          pending.description,
-        );
+        try {
+          addMedia(
+            pending.id,
+            "gif",
+            ctx.message.animation.file_id,
+            pending.description,
+          );
 
-        pendingMedia.delete(userId);
+          pendingMedia.delete(userId);
 
-        await ctx.reply(
-          [
-            "GIF сохранён ✅",
-            "",
-            `ID: ${pending.id}`,
-            `Описание: ${pending.description}`,
-          ].join("\n"),
-        );
+          console.log(
+            `[MEDIA] GIF saved successfully: ${pending.id}`,
+          );
+
+          await ctx.reply(
+            [
+              "GIF сохранён ✅",
+              "",
+              `ID: ${pending.id}`,
+              `Описание: ${pending.description}`,
+            ].join("\n"),
+          );
+        } catch (error) {
+          console.error(
+            "[MEDIA] Failed to save GIF:",
+            error,
+          );
+
+          await ctx.reply(
+            "GIF получил, но не смог сохранить его. Смотри лог Railway.",
+          );
+        }
 
         return;
       }
 
-      // -----------------------------------------
+      // -----------------------------------------------
       // TEXT
-      // -----------------------------------------
+      // -----------------------------------------------
 
       const text = ctx.message.text;
 
@@ -225,7 +287,6 @@ export function registerDirectHandlers(
         return;
       }
 
-      // Everything else goes to existing admin logic.
       await handleOwnerMessage(
         ctx,
         OWNER_USER_ID,
@@ -235,10 +296,56 @@ export function registerDirectHandlers(
       return;
     }
 
-    // -----------------------------------------
-    // NON-OWNER PRIVATE CHAT
-    // -----------------------------------------
+    // ==================================================
+    // NON-OWNER
+    // ==================================================
 
     await ctx.reply(DIRECT_REPLY);
   });
+}
+
+/**
+ * Detect what kind of Telegram message we received.
+ * Only used for Railway diagnostics.
+ */
+function getMessageType(ctx: Context): string {
+  const message = ctx.message;
+
+  if (!message) {
+    return "unknown";
+  }
+
+  if (message.text) {
+    return "text";
+  }
+
+  if (message.sticker) {
+    return "sticker";
+  }
+
+  if (message.animation) {
+    return "animation";
+  }
+
+  if (message.photo) {
+    return "photo";
+  }
+
+  if (message.video) {
+    return "video";
+  }
+
+  if (message.voice) {
+    return "voice";
+  }
+
+  if (message.audio) {
+    return "audio";
+  }
+
+  if (message.document) {
+    return "document";
+  }
+
+  return "other";
 }
