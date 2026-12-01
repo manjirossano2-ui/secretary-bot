@@ -370,6 +370,17 @@ async function buildStyleContext(
       "- Do not invent personal experiences or facts.",
       "- Retrieved examples demonstrate style, not current facts.",
       "- Keep the current conversation's language unless a natural switch is appropriate.",
+
+      "LANGUAGE MATCHING:",
+      "- Reply in the same language as the latest incoming message.",
+      "- If the latest incoming message is in English, reply in English.",
+      "- If the latest incoming message is in Russian, reply in Russian.",
+      "- If the latest incoming message is in Ukrainian, reply in Ukrainian.",
+      "- Do not switch languages merely because previous messages or system instructions use another language.",
+      "- Conversation history may contain multiple languages. Use the language of the latest incoming message as the default language for the reply.",
+      "- If the latest message mixes languages, use the dominant language of that message.",
+      "- If the latest message contains only emojis, a sticker, or a GIF with no clear language, continue using the language of the immediately preceding user message.",
+
       "- Return one message, not several alternatives.",
     ].join("\n"),
   );
