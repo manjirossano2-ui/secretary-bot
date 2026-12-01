@@ -1,95 +1,108 @@
-import {
-  Bot,
-  GrammyError,
-  type Context,
-} from "grammy";
+        return;
+      }
 
-import {
-  generateReply,
-  transcribeAudio,
-} from "../ai";
+      let text =
+        msg.text;
 
-import {
-  buildSystemPrompt,
-} from "../profile/voice";
+      if (
+        !text &&
+        msg.voice
+      ) {
+        try {
+          text =
+            await transcribeVoice(
+              ctx,
+              msg.voice.file_id,
+              msg.voice.mime_type,
+            );
 
-import {
-  getContactContext,
-} from "../profile/contacts";
+          console.log(
+            `Transcribed voice in chat ${chatId}: "${text}"`,
+          );
 
-import {
-  buildFactsContext,
-} from "../profile/facts";
+        } catch (err) {
+          console.error(
+            `Voice transcription failed for chat ${chatId}:`,
+            err,
+          );
 
-import {
-  getStyleExamples,
-  getStyleProfile,
-} from "../history/style";
+          await notifyOwner(
+            ctx,
+            `⚠️ Couldn't transcribe a voice message in chat ${chatId}: ${
+              err instanceof Error
+                ? err.message
+                : String(err)
+            }`,
+          );
 
-import {
-  sessionKey,
-  getHistory,
-  addMessage,
-  clearByConnection,
-  type Message,
-} from "../store/sessions";
+          return;
+        }
+      }
 
-import {
-  buildMediaContext,
-  getMedia,
-} from "../media/library";
+      const finalText =
+        text;
 
+      if (!finalText) {
+        return;
+      }
 
-const OWNER_USER_ID = Number(
-  process.env.OWNER_USER_ID,
-);
+      const key =
+        sessionKey(
+          bizConnId,
+          chatId,
+        );
 
-const TELEGRAM_BOT_TOKEN =
-  process.env.TELEGRAM_BOT_TOKEN ?? "";
+      let state =
+        pendingBatches.get(
+          key,
+        );
 
-const SYSTEM_PROMPT =
-  process.env.SYSTEM_PROMPT ??
-  "You are a helpful personal assistant replying on behalf of the account owner.";
+      if (!state) {
+        state = {
+          messages: [],
+          timer: null,
+          processing: false,
+        };
 
-const COMPOSED_SYSTEM_PROMPT =
-  buildSystemPrompt(SYSTEM_PROMPT);
+        pendingBatches.set(
+          key,
+          state,
+        );
+      }
 
-const OWNER_TIMEZONE =
-  process.env.OWNER_TIMEZONE ??
-  "Asia/Tashkent";
+      state.messages.push({
+        ctx,
+        text: finalText,
+        username:
+          msg.from?.username,
+      });
 
-const BATCH_WAIT_MS = 6000;
+      console.log(
+        `Queued message in chat ${chatId}. ` +
+        `Pending messages: ${state.messages.length}`,
+      );
 
-const NATURAL_TYPING =
-  (process.env.NATURAL_TYPING ?? "true")
-    .toLowerCase() !== "false";
-
-const PRESENT_GAP_MS:
-  readonly [number, number] = [1000, 12000];
-
-const AWAY_GAP_MS:
-  readonly [number, number] = [30000, 120000];
-
-const ACTIVE_WINDOW_MS = 60000;
-
-const AWAY_CHANCE_ACTIVE = 0.08;
-const AWAY_CHANCE_IDLE = 0.3;
-
-const lastReplyAt =
-  new Map<string, number>();
-
-
-function sleep(
-  ms: number,
-): Promise<void> {
-  return new Promise(
-    (resolve) => setTimeout(resolve, ms),
+      scheduleBatch(
+        key,
+      );
+    },
   );
-}
 
 
-function randRange(
-  [min, max]: readonly [number, number],
-): number {
-  return min + Math.random() * (max - min);
+  /*
+   * 3. Deleted business messages.
+   */
+  bot.on(
+    "deleted_business_messages",
+    (ctx) => {
+      const del =
+        ctx.update
+          .deleted_business_messages;
+
+      console.log(
+        `Messages deleted in chat ${del.chat.id} ` +
+        `(connection ${del.business_connection_id})`,
+      );
+    },
+  );
 }
