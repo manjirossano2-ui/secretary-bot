@@ -5,8 +5,11 @@ import { registerDirectHandlers } from "./handlers/direct";
 import { reportProviders } from "./ai";
 
 const token = process.env.TELEGRAM_BOT_TOKEN;
+
 if (!token) {
-  throw new Error("TELEGRAM_BOT_TOKEN is not set in the environment");
+  throw new Error(
+    "TELEGRAM_BOT_TOKEN is not set in the environment",
+  );
 }
 
 if (!Number.isFinite(Number(process.env.OWNER_USER_ID))) {
