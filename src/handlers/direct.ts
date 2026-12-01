@@ -47,7 +47,14 @@ async function handleSaveMediaCommand(
     return;
   }
 
-  const args = text.trim().split(/\s+/);
+  // Remove the command itself.
+  //
+  // "/save_media laugh sticker смешной смех"
+  //
+  // becomes:
+  //
+  // ["laugh", "sticker", "смешной", "смех"]
+  const args = text.trim().split(/\s+/).slice(1);
 
   if (args.length < 3) {
     await ctx.reply(
@@ -78,7 +85,10 @@ async function handleSaveMediaCommand(
     return;
   }
 
-  if (type !== "sticker" && type !== "gif") {
+  if (
+    type !== "sticker" &&
+    type !== "gif"
+  ) {
     await ctx.reply(
       'TYPE должен быть "sticker" или "gif".',
     );
@@ -114,7 +124,7 @@ export function registerDirectHandlers(
    * Owner text messages.
    *
    * /save_media is handled here.
-   * Everything else continues to admin.ts exactly as before.
+   * Everything else continues to admin.ts.
    */
   bot.on("message", async (ctx) => {
     if (ctx.chat.type !== "private") {
