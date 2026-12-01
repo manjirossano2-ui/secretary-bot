@@ -308,6 +308,70 @@ const pendingBatches =
   new Map<string, PendingBatch>();
 
 
+/*
+ * Telegram can echo messages sent by the Business account back as
+ * business_message updates. We already save bot replies ourselves, so
+ * those echoed updates must not be saved a second time.
+ *
+ * Manual messages sent by the owner are NOT put into this cache and are
+ * therefore saved into the same conversation history as model messages.
+ */
+const recentBotOutgoing =
+  new Map<string, Array<{ text: string; at: number }>>();
+
+function markBotOutgoing(
+  key: string,
+  text: string,
+): void {
+  const now = Date.now();
+  const items = recentBotOutgoing.get(key) ?? [];
+
+  items.push({
+    text: text.trim(),
+    at: now,
+  });
+
+  recentBotOutgoing.set(
+    key,
+    items.filter((item) => now - item.at < 30_000),
+  );
+}
+
+function consumeBotOutgoing(
+  key: string,
+  text: string,
+): boolean {
+  const now = Date.now();
+  const items = recentBotOutgoing.get(key) ?? [];
+  const normalized = text.trim();
+
+  const index = items.findIndex(
+    (item) =>
+      now - item.at < 30_000 &&
+      item.text === normalized,
+  );
+
+  if (index < 0) {
+    recentBotOutgoing.set(
+      key,
+      items.filter((item) => now - item.at < 30_000),
+    );
+
+    return false;
+  }
+
+  items.splice(index, 1);
+
+  if (items.length > 0) {
+    recentBotOutgoing.set(key, items);
+  } else {
+    recentBotOutgoing.delete(key);
+  }
+
+  return true;
+}
+
+
 function extractCanReply(
   conn: unknown,
 ): boolean {
@@ -1059,6 +1123,51 @@ export function registerBusinessHandlers(
               `Language guard still failed for chat ${chatId} after retry. ` +
               `Expected ${latestLanguage}.`,
             );
+
+            /*
+             * Final deterministic repair attempt.
+             * If the full-history generation keeps copying another language,
+             * remove the history from this final rewrite request and give the
+             * model only the latest incoming message plus the hard language
+             * requirement. This prevents old Russian/Ukrainian turns from
+             * overriding the language of the current English message.
+             */
+            const repairPrompt =
+              [
+                "FINAL RESPONSE REPAIR:",
+                buildLanguageGuard(latestLanguage),
+                "The draft above was invalid because it used the wrong language.",
+                "Generate only one short, natural reply to the latest incoming message.",
+                "Do not mention the language correction.",
+                "Do not use Cyrillic characters when English is required.",
+                "Do not copy wording from older conversation messages.",
+              ].join("\n");
+
+            rawReply =
+              await generateReply(
+                repairPrompt,
+                [],
+                latest.text,
+              );
+
+            guardReply =
+              extractMediaCommand(rawReply).text;
+
+            if (
+              languageGuardFailed(
+                guardReply,
+                latestLanguage,
+              )
+            ) {
+              console.error(
+                `Final language repair also failed for chat ${chatId}. ` +
+                `Expected ${latestLanguage}.`,
+              );
+            } else {
+              console.log(
+                `Final language repair succeeded for chat ${chatId}.`,
+              );
+            }
           }
         }
       } catch (err) {
@@ -1115,6 +1224,11 @@ export function registerBusinessHandlers(
          * Send text first.
          */
         if (reply) {
+          markBotOutgoing(
+            key,
+            reply,
+          );
+
           await ctx.api.sendMessage(
             chatId,
             reply,
@@ -1418,6 +1532,50 @@ export function registerBusinessHandlers(
         fromId ===
           OWNER_USER_ID
       ) {
+        /*
+         * Owner messages are part of the real conversation too.
+         * Save manual owner text as a model message so the AI sees the
+         * complete 1000-message conversation, not only contact + bot turns.
+         *
+         * Telegram may also echo the bot's own sent message through this
+         * handler. Those are already saved in processBatch, so consume the
+         * matching outgoing marker and ignore the echo.
+         */
+        const ownerText =
+          msg.text?.trim();
+
+        const ownerKey =
+          sessionKey(
+            bizConnId,
+            chatId,
+          );
+
+        if (
+          ownerText &&
+          consumeBotOutgoing(
+            ownerKey,
+            ownerText,
+          )
+        ) {
+          console.log(
+            `Ignored echoed bot message in chat ${chatId}.`,
+          );
+
+          return;
+        }
+
+        if (ownerText) {
+          addMessage(
+            ownerKey,
+            "model",
+            ownerText,
+          );
+
+          console.log(
+            `Saved manual owner message in chat ${chatId}.`,
+          );
+        }
+
         return;
       }
 
