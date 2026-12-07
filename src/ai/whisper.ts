@@ -1,23 +1,8 @@
+
 import { withRetry } from "./shared";
 
-/**
- * Local speech-to-text via the OpenAI-compatible /v1/audio/transcriptions endpoint.
- *
- * Ollama has no speech support, so a fully-local voice-note setup needs a separate
- * ASR server. whisper.cpp's `whisper-server`, faster-whisper-server, Speaches and
- * LocalAI all expose this same endpoint, so one client covers them.
- */
-
-const BASE_URL = (process.env.WHISPER_BASE_URL ?? "http://localhost:8080/v1").replace(/\/+$/, "");
-const MODEL = process.env.WHISPER_MODEL ?? "whisper-1";
-// Whisper autodetects language, but pinning it lifts accuracy a lot on short clips.
-// Leave unset for mixed-language senders; "uz" / "ru" / "en" to pin.
-const LANGUAGE = process.env.WHISPER_LANGUAGE;
-
-interface TranscriptionResponse {
-  text?: string;
-  error?: { message?: string } | string;
-}
+const MODEL =
+  process.env.OPENAI_TRANSCRIBE_MODEL ?? "gpt-4o-mini-transcribe";
 
 function extensionFor(mimeType: string): string {
   if (mimeType.includes("ogg")) return "ogg";
@@ -28,32 +13,66 @@ function extensionFor(mimeType: string): string {
   return "ogg";
 }
 
-export async function transcribeAudio(base64Audio: string, mimeType: string): Promise<string> {
+export async function transcribeAudio(
+  base64Audio: string,
+  mimeType: string,
+): Promise<string> {
+  const apiKey = process.env.OPENAI_API_KEY;
+
+  if (!apiKey) {
+    throw new Error("OPENAI_API_KEY is not set");
+  }
+
   return withRetry(async () => {
+    const audioBuffer = Buffer.from(base64Audio, "base64");
+
     const form = new FormData();
-    // Telegram voice notes are OGG/Opus; the filename extension is how most whisper
-    // servers pick a decoder, so it has to match the real container.
+
     form.append(
       "file",
-      new Blob([Buffer.from(base64Audio, "base64")], { type: mimeType }),
+      new Blob([audioBuffer], { type: mimeType }),
       `voice.${extensionFor(mimeType)}`,
     );
+
     form.append("model", MODEL);
     form.append("response_format", "json");
-    form.append("temperature", "0");
-    if (LANGUAGE) form.append("language", LANGUAGE);
 
-    const res = await fetch(`${BASE_URL}/audio/transcriptions`, { method: "POST", body: form });
-    if (!res.ok) {
-      const body = await res.text().catch(() => "");
-      throw new Error(`Whisper ${res.status}: ${body.slice(0, 300)}`);
+    form.append(
+      "prompt",
+      "Transcribe the voice message verbatim in its original language. " +
+      "Do not translate. The speaker may use Uzbek, Russian, or English, " +
+      "including mixed languages. Write Uzbek in Latin script. " +
+      "Return only the transcription.",
+    );
+
+    const response = await fetch(
+      "https://api.openai.com/v1/audio/transcriptions",
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: form,
+        signal: AbortSignal.timeout(90000),
+      },
+    );
+
+    const body = await response.text();
+
+    if (!response.ok) {
+      throw new Error(
+        `OpenAI transcription API ${response.status}: ${body.slice(0, 700)}`,
+      );
     }
 
-    const data = (await res.json()) as TranscriptionResponse;
-    if (data.error) {
-      const msg = typeof data.error === "string" ? data.error : data.error.message;
-      throw new Error(`Whisper: ${msg ?? "unknown error"}`);
+    let data: { text?: string };
+
+    try {
+      data = JSON.parse(body) as { text?: string };
+    } catch {
+      throw new Error("OpenAI transcription returned invalid JSON");
     }
+
     return (data.text ?? "").trim();
   });
 }
