@@ -871,6 +871,10 @@ export function registerBusinessHandlers(
         (item) => item.images ?? [],
       );
 
+      console.log(
+        `Collected ${images.length} photo(s) across ${batch.length} message(s) for chat ${chatId}.`,
+      );
+
       const generate = (
         prompt: string,
         past: Message[],
