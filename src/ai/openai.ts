@@ -18,10 +18,24 @@ type OpenAIResponse = {
   }>;
 };
 
-export async function generateReply(
-  systemPrompt: string,
-  history: Message[],
-  userMessage: string,
+function extractText(data: OpenAIResponse): string {
+  return (
+    data.output_text ??
+    data.output
+      ?.flatMap((item) => item.content ?? [])
+      .filter(
+        (part) =>
+          part.type === "output_text" || part.type === "text",
+      )
+      .map((part) => part.text ?? "")
+      .join("\n") ??
+    ""
+  ).trim();
+}
+
+async function createResponse(
+  input: Array<{ role: string; content: string }>,
+  jsonMode = false,
 ): Promise<string> {
   const apiKey = process.env.OPENAI_API_KEY;
 
@@ -30,70 +44,130 @@ export async function generateReply(
   }
 
   return withRetry(async () => {
-    const input = [
-      { role: "system", content: systemPrompt },
-      ...history.map((message) => ({
-        role: message.role === "model" ? "assistant" : "user",
-        content: message.content,
-      })),
-      { role: "user", content: userMessage },
-    ];
+    const body: Record<string, unknown> = {
+      model: MODEL,
+      input,
+      max_output_tokens: 1200,
+      store: false,
+    };
 
-    const response = await fetch("https://api.openai.com/v1/responses", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
+    if (jsonMode) {
+      body.text = {
+        format: {
+          type: "json_object",
+        },
+      };
+    }
+
+    const response = await fetch(
+      "https://api.openai.com/v1/responses",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+        },
+        signal: AbortSignal.timeout(60000),
+        body: JSON.stringify(body),
       },
-      signal: AbortSignal.timeout(45000),
-      body: JSON.stringify({
-        model: MODEL,
-        input,
-        max_output_tokens: 500,
-        store: false,
-      }),
-    });
+    );
 
-    const body = await response.text();
+    const responseBody = await response.text();
 
     if (!response.ok) {
       throw new Error(
-        `OpenAI API ${response.status}: ${body.slice(0, 500)}`,
+        `OpenAI API ${response.status}: ${responseBody.slice(0, 700)}`,
       );
     }
 
     let data: OpenAIResponse;
 
     try {
-      data = JSON.parse(body) as OpenAIResponse;
+      data = JSON.parse(responseBody) as OpenAIResponse;
     } catch {
-      throw new Error("OpenAI returned invalid JSON");
+      throw new Error("OpenAI returned invalid JSON response");
     }
 
-    const extractedText =
-      data.output_text ??
-      data.output
-        ?.flatMap((item) => item.content ?? [])
-        .filter((part) => part.type === "output_text" || part.type === "text")
-        .map((part) => part.text ?? "")
-        .join("\n") ??
-      "";
-
-    const text = sanitizeReply(extractedText);
+    const text = extractText(data);
 
     if (!text) {
-      const outputTypes = data.output
-        ?.map((item) => item.type ?? "unknown")
-        .join(", ") || "none";
-
       throw new Error(
         `OpenAI returned no text. Status: ${data.status ?? "unknown"}. ` +
-        `Output types: ${outputTypes}. ` +
         `Incomplete reason: ${data.incomplete_details?.reason ?? "none"}. ` +
-        `API error: ${data.error?.code ?? "none"}.`,
+        `API error: ${data.error?.message ?? "none"}`,
       );
     }
 
     return text;
   });
+}
+
+export async function generateReply(
+  systemPrompt: string,
+  history: Message[],
+  userMessage: string,
+): Promise<string> {
+  const input = [
+    {
+      role: "system",
+      content: systemPrompt,
+    },
+    ...history.map((message) => ({
+      role: message.role === "model" ? "assistant" : "user",
+      content: message.content,
+    })),
+    {
+      role: "user",
+      content: userMessage,
+    },
+  ];
+
+  const result = await createResponse(input);
+  const text = sanitizeReply(result);
+
+  if (!text) {
+    throw new Error("OpenAI returned an empty reply");
+  }
+
+  return text;
+}
+
+export async function generateJson(
+  systemPrompt: string,
+  userMessage: string,
+): Promise<string> {
+  const input = [
+    {
+      role: "system",
+      content:
+        systemPrompt +
+        "\nReturn exactly one valid JSON object. Do not include markdown or commentary.",
+    },
+    {
+      role: "user",
+      content: userMessage,
+    },
+  ];
+
+  const result = await createResponse(input, true);
+
+  try {
+    const parsed: unknown = JSON.parse(result);
+
+    if (
+      parsed === null ||
+      typeof parsed !== "object" ||
+      Array.isArray(parsed)
+    ) {
+      throw new Error("Expected a JSON object");
+    }
+  } catch (error) {
+    throw new Error(
+      `OpenAI returned invalid JSON: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+  }
+
+  return result;
 }
