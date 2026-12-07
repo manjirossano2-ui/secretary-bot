@@ -126,3 +126,119 @@ function buildHistoryInput(
   systemPrompt: string,
   history: Message[],
 ): InputMessage[] {
+  return [
+    {
+      role: "system",
+      content: systemPrompt,
+    },
+    ...history.map((message) => ({
+      role: message.role === "model" ? "assistant" : "user",
+      content: message.content,
+    })),
+  ];
+}
+
+export async function generateReply(
+  systemPrompt: string,
+  history: Message[],
+  userMessage: string,
+): Promise<string> {
+  const input: InputMessage[] = [
+    ...buildHistoryInput(systemPrompt, history),
+    {
+      role: "user",
+      content: userMessage,
+    },
+  ];
+
+  const result = await createResponse(input);
+  const text = sanitizeReply(result);
+
+  if (!text) {
+    throw new Error("OpenAI returned an empty reply");
+  }
+
+  return text;
+}
+
+export async function generateReplyWithImages(
+  systemPrompt: string,
+  history: Message[],
+  userMessage: string,
+  images: OpenAIImage[],
+): Promise<string> {
+  if (images.length === 0) {
+    return generateReply(systemPrompt, history, userMessage);
+  }
+
+  const content: InputContentPart[] = [
+    {
+      type: "input_text",
+      text:
+        userMessage ||
+        "The person sent a photo. Look at it and respond naturally.",
+    },
+    ...images.map((image): InputContentPart => ({
+      type: "input_image",
+      image_url: `data:${image.mimeType};base64,${image.base64}`,
+      detail: "auto",
+    })),
+  ];
+
+  const input: InputMessage[] = [
+    ...buildHistoryInput(systemPrompt, history),
+    {
+      role: "user",
+      content,
+    },
+  ];
+
+  const result = await createResponse(input);
+  const text = sanitizeReply(result);
+
+  if (!text) {
+    throw new Error("OpenAI returned an empty reply for the image");
+  }
+
+  return text;
+}
+
+export async function generateJson(
+  systemPrompt: string,
+  userMessage: string,
+): Promise<string> {
+  const input: InputMessage[] = [
+    {
+      role: "system",
+      content:
+        systemPrompt +
+        "\nReturn exactly one valid JSON object. Do not include markdown or commentary.",
+    },
+    {
+      role: "user",
+      content: userMessage,
+    },
+  ];
+
+  const result = await createResponse(input, true);
+
+  try {
+    const parsed: unknown = JSON.parse(result);
+
+    if (
+      parsed === null ||
+      typeof parsed !== "object" ||
+      Array.isArray(parsed)
+    ) {
+      throw new Error("Expected a JSON object");
+    }
+  } catch (error) {
+    throw new Error(
+      `OpenAI returned invalid JSON: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+  }
+
+  return result;
+}
