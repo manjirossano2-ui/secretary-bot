@@ -1,8 +1,28 @@
-
 import type { Message } from "../store/sessions";
 import { withRetry, sanitizeReply } from "./shared";
 
 const MODEL = process.env.OPENAI_MODEL ?? "gpt-4.1-mini";
+
+export interface OpenAIImage {
+  base64: string;
+  mimeType: string;
+}
+
+type InputContentPart =
+  | {
+      type: "input_text";
+      text: string;
+    }
+  | {
+      type: "input_image";
+      image_url: string;
+      detail: "auto";
+    };
+
+type InputMessage = {
+  role: string;
+  content: string | InputContentPart[];
+};
 
 type OpenAIResponse = {
   output_text?: string;
@@ -34,7 +54,7 @@ function extractText(data: OpenAIResponse): string {
 }
 
 async function createResponse(
-  input: Array<{ role: string; content: string }>,
+  input: InputMessage[],
   jsonMode = false,
 ): Promise<string> {
   const apiKey = process.env.OPENAI_API_KEY;
@@ -102,72 +122,7 @@ async function createResponse(
   });
 }
 
-export async function generateReply(
+function buildHistoryInput(
   systemPrompt: string,
   history: Message[],
-  userMessage: string,
-): Promise<string> {
-  const input = [
-    {
-      role: "system",
-      content: systemPrompt,
-    },
-    ...history.map((message) => ({
-      role: message.role === "model" ? "assistant" : "user",
-      content: message.content,
-    })),
-    {
-      role: "user",
-      content: userMessage,
-    },
-  ];
-
-  const result = await createResponse(input);
-  const text = sanitizeReply(result);
-
-  if (!text) {
-    throw new Error("OpenAI returned an empty reply");
-  }
-
-  return text;
-}
-
-export async function generateJson(
-  systemPrompt: string,
-  userMessage: string,
-): Promise<string> {
-  const input = [
-    {
-      role: "system",
-      content:
-        systemPrompt +
-        "\nReturn exactly one valid JSON object. Do not include markdown or commentary.",
-    },
-    {
-      role: "user",
-      content: userMessage,
-    },
-  ];
-
-  const result = await createResponse(input, true);
-
-  try {
-    const parsed: unknown = JSON.parse(result);
-
-    if (
-      parsed === null ||
-      typeof parsed !== "object" ||
-      Array.isArray(parsed)
-    ) {
-      throw new Error("Expected a JSON object");
-    }
-  } catch (error) {
-    throw new Error(
-      `OpenAI returned invalid JSON: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
-    );
-  }
-
-  return result;
-}
+): InputMessage[] {
