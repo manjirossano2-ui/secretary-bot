@@ -10,6 +10,11 @@ import {
 } from "../ai";
 
 import {
+  generateReplyWithImages,
+  type OpenAIImage,
+} from "../ai/openai";
+
+import {
   buildSystemPrompt,
 } from "../profile/voice";
 
@@ -288,6 +293,7 @@ interface QueuedMessage {
   ctx: Context;
   text: string;
   username?: string;
+  images?: OpenAIImage[];
 }
 
 
@@ -612,6 +618,39 @@ async function transcribeVoice(
 }
 
 
+async function downloadTelegramPhoto(
+  ctx: Context,
+  fileId: string,
+): Promise<OpenAIImage> {
+  const file = await ctx.api.getFile(fileId);
+
+  if (!file.file_path) {
+    throw new Error("Telegram returned no photo file_path");
+  }
+
+  const url =
+    `https://api.telegram.org/file/bot${TELEGRAM_BOT_TOKEN}/${file.file_path}`;
+
+  const response = await fetch(url);
+
+  if (!response.ok) {
+    throw new Error(`Photo download failed: ${response.status}`);
+  }
+
+  const bytes = Buffer.from(await response.arrayBuffer());
+
+  if (bytes.length === 0) {
+    throw new Error("Telegram returned an empty photo file");
+  }
+
+  // Telegram photo sizes are JPEG images.
+  return {
+    base64: bytes.toString("base64"),
+    mimeType: "image/jpeg",
+  };
+}
+
+
 async function notifyOwner(
   ctx: Context,
   text: string,
@@ -827,6 +866,27 @@ export function registerBusinessHandlers(
               item.text,
           )
           .join("\n");
+
+      const images = batch.flatMap(
+        (item) => item.images ?? [],
+      );
+
+      const generate = (
+        prompt: string,
+        past: Message[],
+        message: string,
+      ): Promise<string> => {
+        if (images.length > 0) {
+          return generateReplyWithImages(
+            prompt,
+            past,
+            message,
+            images,
+          );
+        }
+
+        return generateReply(prompt, past, message);
+      };
 
       console.log(
         `Processing ${batch.length} message(s) together in chat ${chatId}.`,
@@ -1071,7 +1131,7 @@ export function registerBusinessHandlers(
 
       try {
         rawReply =
-          await generateReply(
+          await generate(
             systemPrompt,
             history,
             combinedText,
@@ -1104,7 +1164,7 @@ export function registerBusinessHandlers(
             ].join("\n");
 
           rawReply =
-            await generateReply(
+            await generate(
               retryPrompt,
               history,
               combinedText,
@@ -1144,7 +1204,7 @@ export function registerBusinessHandlers(
               ].join("\n");
 
             rawReply =
-              await generateReply(
+              await generate(
                 repairPrompt,
                 [],
                 latest.text,
@@ -1633,10 +1693,53 @@ export function registerBusinessHandlers(
         }
       }
 
+      const images: OpenAIImage[] = [];
+
+      if (msg.photo?.length) {
+        try {
+          // Telegram provides several sizes of the same photo.
+          // Use the largest available variant.
+          const largestPhoto = msg.photo[msg.photo.length - 1];
+
+          if (!largestPhoto) {
+            throw new Error("Telegram photo is empty");
+          }
+
+          images.push(
+            await downloadTelegramPhoto(
+              ctx,
+              largestPhoto.file_id,
+            ),
+          );
+
+          if (!text) {
+            text = msg.caption?.trim() || "[📷]";
+          }
+
+          console.log(
+            `Downloaded ${images.length} photo(s) from chat ${chatId}.`,
+          );
+        } catch (err) {
+          console.error(
+            `Photo download failed for chat ${chatId}:`,
+            err,
+          );
+
+          await notifyOwner(
+            ctx,
+            `⚠️ Couldn't download a photo from chat ${chatId}: ${
+              err instanceof Error ? err.message : String(err)
+            }`,
+          );
+
+          return;
+        }
+      }
+
       const finalText =
         text;
 
-      if (!finalText) {
+      if (!finalText && images.length === 0) {
         return;
       }
 
@@ -1666,9 +1769,9 @@ export function registerBusinessHandlers(
 
       state.messages.push({
         ctx,
-        text: finalText,
-        username:
-          msg.from?.username,
+        text: finalText || "[📷]",
+        username: msg.from?.username,
+        images,
       });
 
       console.log(
