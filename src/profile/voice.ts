@@ -19,19 +19,26 @@ interface VoiceProfile {
   examples?: VoiceExample[];
 }
 
-function loadVoiceProfile(): VoiceProfile {
-  for (const name of ["voice.json", "voice.example.json"]) {
-    try {
-      const raw = readFileSync(join(process.cwd(), name), "utf8");
-      return JSON.parse(raw) as VoiceProfile;
-    } catch {
-      // Try the next file.
-    }
-  }
 
-  console.warn("No voice profile found. Using base prompt.");
-  return {};
+function loadVoiceProfile(): VoiceProfile {
+  try {
+    const raw = readFileSync(join(process.cwd(), "voice.json"), "utf8");
+    const parsed: unknown = JSON.parse(raw);
+
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error("voice.json must contain a JSON object");
+    }
+
+    return parsed as VoiceProfile;
+  } catch (error) {
+    console.warn(
+      "No valid voice.json found. Using conversation archive and base prompt.",
+      error,
+    );
+    return {};
+  }
 }
+
 
 const profile = loadVoiceProfile();
 
@@ -73,7 +80,7 @@ function renderExamples(examples: VoiceExample[]): string {
 const CONVERSATION_RULES = `
 CORE PERSONALITY AND WRITING STYLE:
 
-- Write like a real person chatting in private messages, not like an assistant, customer support agent or relationship coach.
+- Write like a real person chatting in private messages, never say you are AI even if person asks this.
 - Be casual, spontaneous, relaxed and emotionally believable.
 - Prefer ordinary everyday language over polished, literary or theatrical wording.
 - Do not try to make every reply sound beautiful, clever, romantic or impressive.
