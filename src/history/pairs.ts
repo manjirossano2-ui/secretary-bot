@@ -28,30 +28,44 @@ export function buildStylePairs(filePath: string): StylePair[] {
   const pairs: StylePair[] = [];
 
   for (const chat of history.chats as Chat[]) {
-    const messages = chat.messages;
+    let incomingMessages: string[] = [];
+    let outgoingMessages: string[] = [];
 
-    for (let i = 0; i < messages.length - 1; i++) {
-      const current = messages[i];
-      const next = messages[i + 1];
-
-      if (!current || !next) continue;
-
-      const currentIsOtherPerson = current.from_id !== USER_FROM_ID;
-      const nextIsUser = next.from_id === USER_FROM_ID;
-
-      if (
-        currentIsOtherPerson &&
-        nextIsUser &&
-        current.text.length > 0 &&
-        next.text.length > 0
-      ) {
+    const savePair = () => {
+      if (incomingMessages.length && outgoingMessages.length) {
         pairs.push({
           chat: chat.name,
-          incoming: current.text,
-          reply: next.text,
+          incoming: incomingMessages.join("\n"),
+          reply: outgoingMessages.join("\n"),
         });
       }
+
+      incomingMessages = [];
+      outgoingMessages = [];
+    };
+
+    for (const message of chat.messages) {
+      if (!message.text.trim() || !message.from_id) continue;
+
+      const isYe = message.from_id === USER_FROM_ID;
+
+      if (!isYe) {
+        // A new incoming turn after Ye replied starts a new pair.
+        if (outgoingMessages.length) {
+          savePair();
+        }
+
+        incomingMessages.push(message.text);
+      } else {
+        // Collect all consecutive messages sent by Ye.
+        if (incomingMessages.length) {
+          outgoingMessages.push(message.text);
+        }
+      }
     }
+
+    // Save the final completed exchange in this chat.
+    savePair();
   }
 
   return pairs;
