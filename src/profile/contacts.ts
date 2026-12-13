@@ -32,18 +32,27 @@ interface ContactsFile {
 
 const CONTACTS_PATH = join(process.cwd(), "contacts.json");
 
+
 function loadContactsFile(): ContactsFile {
-  for (const name of ["contacts.json", "contacts.example.json"]) {
-    try {
-      const raw = readFileSync(join(process.cwd(), name), "utf8");
-      return JSON.parse(raw) as ContactsFile;
-    } catch {
-      // not found / unreadable — try the next candidate
+  try {
+    const raw = readFileSync(CONTACTS_PATH, "utf8");
+    const parsed: unknown = JSON.parse(raw);
+
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error("contacts.json must contain a JSON object");
     }
+
+    return parsed as ContactsFile;
+  } catch (error) {
+    console.warn(
+      "No valid contacts.json found. Starting with an empty contact book.",
+      error,
+    );
+
+    return {};
   }
-  console.warn("No contacts file found — starting with an empty contact book.");
-  return {};
 }
+
 
 const file = loadContactsFile();
 const defaults = file.default;
