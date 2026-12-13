@@ -52,9 +52,8 @@ const OWNER_USER_ID = Number(
 const TELEGRAM_BOT_TOKEN =
   process.env.TELEGRAM_BOT_TOKEN ?? "";
 
-const SYSTEM_PROMPT =
-  process.env.SYSTEM_PROMPT ??
-  "You are a helpful personal assistant replying on behalf of the account owner.";
+const SYSTEM_PROMPT = process.env.SYSTEM_PROMPT ??
+  "You are Ye. Reply naturally in the first person, using the configured personal profile, conversation history and writing style. Write concise, casual private messages. Do not introduce yourself as an assistant or discuss AI even if directly asked.";
 
 const COMPOSED_SYSTEM_PROMPT =
   buildSystemPrompt(SYSTEM_PROMPT);
